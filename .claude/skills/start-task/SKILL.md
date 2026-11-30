@@ -22,12 +22,12 @@ description: 기획 에이전트가 새 작업(이슈)을 시작할 때 쓰는 �
 
 ```
 git fetch origin dev
-git worktree add ../outpost-<주제> -b <feat|fix|chore>/NNN-<이름> origin/dev
-cd ../outpost-<주제> && npm ci
-git branch --unset-upstream && git push -u origin <브랜치>
+git worktree add --no-track ../outpost-<주제> -b <feat|fix|chore>/NNN-<이름> origin/dev
+npm ci --prefix ../outpost-<주제>
+git -C ../outpost-<주제> push -u origin <브랜치>
 ```
 
-브랜치를 먼저 push해 자리를 잡은 뒤 작업을 시작한다. `origin/dev`에서 만든 브랜치는 `dev`를 upstream으로 잡으므로, 첫 push 전에 upstream을 풀어 자기 브랜치로 잡는다.
+브랜치를 먼저 push해 자리를 잡은 뒤 작업을 시작한다. `--no-track`이라 새 브랜치가 `dev`를 upstream으로 잡지 않고, 첫 push의 `-u`가 자기 원격 브랜치를 upstream으로 잡는다. `cd`는 다음 명령까지 이어지지 않을 수 있으므로 `git -C`로 worktree를 가리킨다.
 
 ## 3. 등급별 진행
 

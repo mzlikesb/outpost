@@ -59,6 +59,17 @@ esac
 EOF
 chmod +x "$tmp/bin/gh"
 run() { (cd "$repo" && PATH="$tmp/bin:$PATH" bash "$script" "$@"); }
+# Every option needs a value; a missing one must fail fast, not loop (timeout guards the test).
+for opt in --base --head --milestone; do
+  (cd "$repo" && PATH="$tmp/bin:$PATH" exec bash "$script" --milestone M "$opt") >"$tmp/opt.out" 2>&1 &
+  pid=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+  if kill -0 "$pid" 2>/dev/null; then kill "$pid"; wait "$pid" 2>/dev/null; code=hang; else wait "$pid"; code=$?; fi
+  out=$(cat "$tmp/opt.out")
+  [ "$code" = 2 ] && ok "$opt without a value exits 2" || bad "$opt without a value: exit $code: $out"
+done
+out=$(run 2>&1); code=$?
+[ "$code" = 2 ] && grep -q "마일스톤" <<<"$out" && ok "missing --milestone exits 2" || bad "missing --milestone: exit $code: $out"
 
 out=$(run --milestone "M5 출시" 2>&1); code=$?
 [ "$code" = 0 ] && ok "default range origin/main..origin/dev exits 0" || bad "exit $code: $out"
@@ -101,15 +112,15 @@ cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 exit 1
 EOF
-out=$(run 2>&1); code=$?
+out=$(run --milestone M 2>"$tmp/err"); code=$?
 [ "$code" = 0 ] && ok "gh failure still exits 0" || bad "gh failure exit $code"
-has "unknown grade, subject as title" "| #140 | feat: lights | ? |" "$out"
-has "missing milestone left blank" "- 마일스톤: " "$out"
+has "unknown grade, subject as title, marked" "| #140 | feat: lights | ? (PR 정보 못 읽음) |" "$out"
+has "gh failure warned on stderr" "#140" "$(cat "$tmp/err")"
 has "no PR bodies: issue line 없음" "- 관련 이슈: 없음" "$out"
 
 # A given head commit (the snapshot being cut) instead of origin/dev.
 mid=$(g rev-parse HEAD~2)
-out=$(run --head "$mid" 2>&1)
+out=$(run --milestone M --head "$mid" 2>&1)
 has "explicit head includes earlier PRs" "#141" "$out"
 lacks "explicit head excludes later PRs" "#142" "$out"
 has "explicit head named" "${mid:0:7}" "$out"
@@ -120,18 +131,53 @@ commit "chore: release fix on main" README.md
 g switch -q dev
 g merge -q --no-ff -m "Merge pull request #150 from mzlikesb/main" main
 g update-ref refs/remotes/origin/dev HEAD
-out=$(run 2>&1)
+out=$(run --milestone M 2>&1)
 has "recovery merge listed" "#150" "$out"
 lacks "main-side commit not listed separately" "release fix on main" "$out"
 
 # Nothing to release.
-out=$(run --head origin/main 2>&1); code=$?
+out=$(run --milestone M --head origin/main 2>&1); code=$?
 [ "$code" = 1 ] && grep -q "앞서 있지 않다" <<<"$out" && ok "empty range exits 1" || bad "empty range: exit $code: $out"
 
 # Bad arguments.
-out=$(run --nope 2>&1); code=$?
+out=$(run --milestone M --nope 2>&1); code=$?
 [ "$code" = 2 ] && ok "unknown option exits 2" || bad "unknown option exit $code"
-out=$(run --head no-such-ref 2>&1); code=$?
+out=$(run --milestone M --head no-such-ref 2>&1); code=$?
 [ "$code" = 2 ] && ok "unknown ref exits 2" || bad "unknown ref exit $code: $out"
+
+# After an accidental squash release and the main → dev recovery merge (tasks R1c), the next
+# release lists only what came after the squash: #21 (recovery) and #12, not #10 #11 again.
+r2="$tmp/r2"
+git init -q -b trunk "$r2"
+g2() { git -C "$r2" -c user.email=t@t -c user.name=t "$@"; }
+c2() { echo "$RANDOM" >>"$r2/$2"; g2 add -A && g2 commit -q -m "$1"; }
+c2 "init" a.txt
+g2 switch -q -c integ
+c2 "feat: ten (#10)" b.txt
+c2 "feat: eleven (#11)" c.txt
+g2 switch -q trunk
+g2 merge -q --squash integ >/dev/null 2>&1 && g2 commit -q -m "release (#20)"
+g2 switch -q integ
+g2 merge -q --no-ff -m "Merge pull request #21 from o/trunk" trunk
+c2 "fix: twelve (#12)" d.txt
+out=$(cd "$r2" && PATH="$tmp/bin:$PATH" bash "$script" --base trunk --head integ --milestone M 2>/dev/null)
+prs=$(grep -oE '^\| #[0-9]+' <<<"$out" | tr -d '| ' | paste -sd' ' -)
+[ "$prs" = "#21 #12" ] && ok "after squash recovery only #21 #12" || bad "after squash recovery: $prs"
+
+# CODEOWNERS "*" does not cross "/" (only "**" does).
+r3="$tmp/r3"
+git init -q -b main "$r3"
+g3() { git -C "$r3" -c user.email=t@t -c user.name=t "$@"; }
+mkdir -p "$r3/.github" "$r3/docs/sub"
+printf '/docs/*.md @o\n/lib/**/x.sh @o\n' >"$r3/.github/CODEOWNERS"
+g3 add -A && g3 commit -q -m base
+g3 update-ref refs/remotes/origin/main HEAD
+echo 1 >"$r3/docs/sub/deep.md"; g3 add -A && g3 commit -q -m "docs: deep (#1)"
+echo 1 >"$r3/docs/top.md"; g3 add -A && g3 commit -q -m "docs: top (#2)"
+mkdir -p "$r3/lib/a/b"; echo 1 >"$r3/lib/a/b/x.sh"; g3 add -A && g3 commit -q -m "lib (#3)"
+out=$(cd "$r3" && PATH="$tmp/bin:$PATH" bash "$script" --head HEAD --milestone M 2>/dev/null)
+has "/docs/*.md matches docs/top.md" '`docs/top.md`' "$out"
+lacks "/docs/*.md does not match docs/sub/deep.md" '`docs/sub/deep.md`' "$out"
+has "/lib/**/x.sh crosses folders" '`lib/a/b/x.sh`' "$out"
 
 exit "$fail"

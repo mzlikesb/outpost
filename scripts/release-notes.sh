@@ -5,29 +5,38 @@
 # "Closes #a, Closes #b" so the merge into main closes them), whether each touched a protected path (.github/CODEOWNERS at the release head), the
 # template lines pr-check reads, and where to look (release PR Preview, staging).
 # Read-only: git and `gh pr view`. Run it in a checkout that has fetched origin.
-# Usage: release-notes.sh [--base <ref>] [--head <ref>] [--milestone <name>]
+# Usage: release-notes.sh --milestone <name> [--base <ref>] [--head <ref>]
 #   --base       what is already released (default origin/main)
 #   --head       the commit being released, e.g. the release/* snapshot (default origin/dev)
-#   --milestone  milestone named in the body
+#   --milestone  milestone named in the body (required: a release PR needs one)
+# The range starts at merge-base(base, head), first-parent and ancestry path only: after an
+# accidental squash release and the main → dev recovery merge, PRs already shipped by the
+# squash are not listed again.
 # Exit 1 when head has nothing that base lacks, 2 on bad arguments or refs.
 set -uo pipefail
 
 STAGING_URL=${STAGING_URL:-https://dev-outpost.mintzzzzz42.workers.dev}
 base=origin/main head=origin/dev milestone=""
+usage="release-notes.sh --milestone <이름> [--base <ref>] [--head <ref>]"
 while [ $# -gt 0 ]; do
+  case "$1" in
+    --base | --head | --milestone) [ $# -ge 2 ] || { echo "$1에 값이 없다 ($usage)" >&2; exit 2; } ;;
+  esac
   case "$1" in
     --base) base=${2:-}; shift 2 ;;
     --head) head=${2:-}; shift 2 ;;
     --milestone) milestone=${2:-}; shift 2 ;;
-    *) echo "알 수 없는 인자: $1 (release-notes.sh [--base <ref>] [--head <ref>] [--milestone <이름>])" >&2; exit 2 ;;
+    *) echo "알 수 없는 인자: $1 ($usage)" >&2; exit 2 ;;
   esac
 done
+[ -n "$milestone" ] || { echo "--milestone이 필요하다. 릴리스 PR은 마일스톤이 필수다 ($usage)" >&2; exit 2; }
 for r in "$base" "$head"; do
   git rev-parse -q --verify "$r^{commit}" >/dev/null || { echo "커밋을 찾지 못했다: $r (git fetch origin 했는지 확인)" >&2; exit 2; }
 done
 head_sha=$(git rev-parse "$head^{commit}")
 
-commits=$(git log --first-parent --reverse --format='%H%x09%s' "$base..$head_sha")
+fork=$(git merge-base "$base" "$head_sha") || { echo "$base와 $head_sha의 공통 조상이 없다" >&2; exit 2; }
+commits=$(git log --first-parent --ancestry-path --reverse --format='%H%x09%s' "$fork..$head_sha")
 if [ -z "$commits" ]; then
   echo "${head}가 ${base}보다 앞서 있지 않다. 내보낼 변경이 없다." >&2
   exit 1
@@ -40,18 +49,32 @@ while read -r p _; do
   patterns+=("$p")
 done < <(git show "$head_sha:.github/CODEOWNERS" 2>/dev/null || true)
 
-# protected <path>: CODEOWNERS forms used here — /dir/, /glob (root only), /a/b*, **/name.
+# glob_re <codeowners glob>: an anchored regex where "*" and "?" stay inside one folder and
+# only "**" crosses "/".
+glob_re() {
+  local g=$1 out="" c i=0
+  while [ "$i" -lt "${#g}" ]; do
+    c=${g:i:1}
+    if [ "$c" = '*' ] && [ "${g:i+1:1}" = '*' ]; then out+='.*'; i=$((i + 2)); continue; fi
+    case "$c" in
+      '*') out+='[^/]*' ;;
+      '?') out+='[^/]' ;;
+      [][.^\$+\(\)\{\}\|\\]) out+="\\$c" ;;
+      *) out+=$c ;;
+    esac
+    i=$((i + 1))
+  done
+  printf '^%s$' "$out"
+}
+# protected <path>: CODEOWNERS forms used here — /dir/, /glob (from the root), **/name, name.
 protected() {
-  local f=$1 p g
+  local f=$1 p re
   for p in ${patterns[@]+"${patterns[@]}"}; do
     case "$p" in
-      '**/'*) g=${p#\*\*/}; [[ "${f##*/}" == $g ]] && return 0 ;;
+      '**/'*) re=$(glob_re "${p#\*\*/}"); [[ "${f##*/}" =~ $re ]] && return 0 ;;
       /*/) [[ "$f" == "${p#/}"* ]] && return 0 ;;
-      /*)
-        g=${p#/}
-        if [[ "$g" == */* ]]; then [[ "$f" == $g ]] && return 0
-        else [[ "$f" != */* && "$f" == $g ]] && return 0; fi ;;
-      *) [[ "$f" == $p || "${f##*/}" == $p ]] && return 0 ;;
+      /*) re=$(glob_re "${p#/}"); [[ "$f" =~ $re ]] && return 0 ;;
+      *) re=$(glob_re "$p"); [[ "$f" =~ $re || "${f##*/}" =~ $re ]] && return 0 ;;
     esac
   done
   return 1
@@ -71,7 +94,7 @@ while IFS=$'\t' read -r sha subject; do
     continue
   fi
   title=$(sed -E 's/[[:space:]]*\(#[0-9]+\)$//' <<<"$subject")
-  grade="?"
+  grade="? (PR 정보 못 읽음)"
   if info=$(gh pr view "$num" --json title,labels,body 2>/dev/null); then
     t=$(jq -r '.title // empty' <<<"$info" 2>/dev/null || true)
     [ -n "$t" ] && title=$t
@@ -79,6 +102,8 @@ while IFS=$'\t' read -r sha subject; do
       grep -oiE '(close[sd]?|fix(es|ed)?|resolve[sd]?) #[0-9]+' | grep -oE '[0-9]+' || true)
     closes+=$'\n'
     grade=$(jq -r '[.labels[].name | select(startswith("size:")) | ltrimstr("size:")] | first // "?"' <<<"$info" 2>/dev/null || echo "?")
+  else
+    echo "경고: #$num 정보를 읽지 못했다(gh pr view). 등급과 그 PR의 Closes 이슈가 빠졌을 수 있다. 본문을 직접 확인한다" >&2
   fi
   harness=없음
   [ -n "$(git diff-tree -r -m --first-parent --no-commit-id --name-only "$sha" | any_protected)" ] && harness=있음

@@ -58,7 +58,7 @@ DEV_CHECKS=actionlint,ci,codex-reviewed-dev,pr-check
 # jq: "required_check_apps=<context>@<app_id|any>,..." from checks[] (empty when it is absent)
 apps_jq='"required_check_apps=" + ([(.required_status_checks.checks // [])[] | "\(.context)@\(if (.app_id // -1) == -1 then "any" else .app_id end)"] | sort | join(","))'
 want_apps() { # want_apps <ctx,...>: the expected required_check_apps value
-  tr ',' '\n' <<<"$1" | sort | sed "s/\$/@$ACTIONS_APP/" | paste -sd, -
+  tr ',' '\n' <<<"$1" | LC_ALL=C sort | sed "s/\$/@$ACTIONS_APP/" | paste -sd, -
 }
 
 # compare <label> <expected lines> <actual lines>
