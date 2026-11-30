@@ -14,6 +14,7 @@ import { PartPiece } from './PartPiece';
 import { PresenceLights } from './PresenceLights';
 import { PERF_ENABLED } from './perf';
 import { effectiveDpr, usePerfTools } from './perfTools';
+import { CompareLabel } from './CompareLabel';
 import { PerfHud } from './PerfHud';
 import { PostLayer } from './PostLayer';
 import { QualityController } from './QualityController';
@@ -83,6 +84,7 @@ export function BaseCanvas() {
         <PostLayer />
         {PERF_ENABLED && <PerfHud />}
       </Canvas>
+      <CompareLabel />
     </div>
   );
 }

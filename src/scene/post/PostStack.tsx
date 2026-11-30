@@ -21,6 +21,7 @@ import { Vector2, type Camera, type Scene, type WebGLRenderer, type WebGLRenderT
 import { useStore } from '../../store';
 import { chromaOffsetAt } from '../chroma';
 import { BLOOM_THRESHOLD, setComposerGain } from '../fx/fxGain';
+import { AO_LEVEL, AO_QUALITY } from '../compare';
 import { PERF_ENABLED, POST_INFO } from '../perf';
 import { PERF_GPU } from '../perfGpu';
 import { usePerfTools } from '../perfTools';
@@ -136,11 +137,11 @@ export function PostStack({ post }: { post: number }) {
       renderPass={countingRenderPass}
     >
       <N8AO
-        enabled={post < POST_NO_AO && passes.n8ao}
+        enabled={post < POST_NO_AO && passes.n8ao && AO_LEVEL !== 'off'}
         aoRadius={1.6}
         intensity={2.2}
         distanceFalloff={1}
-        quality="medium"
+        quality={AO_QUALITY[AO_LEVEL === 'off' ? 'now' : AO_LEVEL]}
         halfRes
       />
       {post < POST_NO_BLOOM && passes.bloom ? (

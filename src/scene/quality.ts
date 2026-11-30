@@ -9,6 +9,8 @@
  * tier at start.
  */
 
+import { DPR_CAP } from './compare';
+
 export type Tier = 'desktop' | 'mobile';
 
 export interface TierInput {
@@ -27,7 +29,7 @@ export function detectTier({ coarsePointer, width, height }: TierInput): Tier {
 export const SHADOW_MAP_SIZE: Record<Tier, number> = { desktop: 2048, mobile: 1024 };
 
 /** Stage 0 dpr per tier; stages 1 and 2 are fixed. Stages 3 and 4 keep stage 2's dpr. */
-const TOP_DPR: Record<Tier, number> = { desktop: 2, mobile: 1.5 };
+const TOP_DPR: Record<Tier, number> = { desktop: DPR_CAP, mobile: 1.5 };
 const STEP_DPR = [1.25, 1] as const;
 export const LAST_STAGE = 4;
 
