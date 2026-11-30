@@ -21,6 +21,8 @@ export interface PerfSnapshot {
   /** Null: no GPU timer on this device. A reading with no frames yet is also null here. */
   gpu: GpuReading | null;
   gpuSupported: boolean;
+  /** The GPU timer looks wrong (see `gpuTrust.ts`). */
+  gpuWarn: boolean;
   draws: { scene: number; post: number; tris: number };
   programs: number;
   quality: { stage: number; tier: string; post: number };
@@ -43,11 +45,15 @@ export function describeLadder(state: QualityState | null, now: number): string[
   return lines;
 }
 
-export function describeGpu(gpu: GpuReading | null, supported: boolean): string[] {
+export const GPU_WARN_TEXT = 'GPU 타이머 부정확 — 끄고 켜서 비교';
+
+export function describeGpu(gpu: GpuReading | null, supported: boolean, warn = false): string[] {
   if (!supported) return ['GPU timer: none (frame interval and CPU ms only)'];
-  if (!gpu) return ['GPU: reading...'];
+  const warnLine = warn ? [GPU_WARN_TEXT] : [];
+  if (!gpu) return ['GPU: reading...', ...warnLine];
   return [
     `GPU ${gpu.frameMs.toFixed(2)} ms/frame`,
+    ...warnLine,
     ...gpu.segments.filter((g) => g.ms > 0).map((g) => `  ${g.name} ${g.ms.toFixed(2)} ms`),
   ];
 }
@@ -75,7 +81,8 @@ export function formatPerfSummary(
   const lines = [
     `screen ${snap.screen.w}x${snap.screen.h} | device dpr ${snap.deviceDpr} | render dpr ${snap.dpr}`,
     `${snap.fps} fps | frame interval ${snap.frameMs.toFixed(1)} ms | CPU ${snap.cpuMs === null ? '-' : snap.cpuMs.toFixed(1) + ' ms'}`,
-    ...describeGpu(snap.gpu, snap.gpuSupported),
+    ...describeGpu(snap.gpu, snap.gpuSupported, snap.gpuWarn),
+    ...(snap.gpuSupported ? [`GPU timer warning: ${snap.gpuWarn ? 'on' : 'off'}`] : []),
     `draws ${snap.draws.scene} + ${snap.draws.post} post | ${snap.draws.tris} tris | ${snap.programs} programs`,
     `quality: stage ${snap.quality.stage} ${snap.quality.tier} post ${postName(snap.quality.post)}`,
     `toggles: ${describeToggles(toggles)}`,

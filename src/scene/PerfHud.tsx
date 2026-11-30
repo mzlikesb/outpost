@@ -2,6 +2,7 @@ import { Html } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { chromaDebug, triggerChromaDebug } from './chroma';
+import { initialGpuTrust, stepGpuTrust, type GpuTrustState } from './gpuTrust';
 import { createGpuTimer, type TimerGl } from './gpuTimer';
 import { POST_INFO } from './perf';
 import { PERF_GPU, instrumentRenderer, markFrameStart, takeCpuMs } from './perfGpu';
@@ -72,12 +73,14 @@ export function PerfHud() {
     openRef.current = open;
   }, [open]);
   const tools = usePerfTools();
+  const trust = useRef<GpuTrustState | null>(null);
 
   // The GPU timer and the renderer's segments (scene, shadow map); the composer's passes are
   // wrapped by `PostStack` (it lives in the lazy chunk).
   useEffect(() => {
     const timer = createGpuTimer(gl.getContext() as unknown as TimerGl);
     PERF_GPU.timer = timer;
+    trust.current = null;
     // Without a GPU timer the render is still wrapped, for the CPU time.
     const restore = instrumentRenderer(gl, timer);
     return () => {
@@ -120,10 +123,18 @@ export function PerfHud() {
         const dpr = effectiveDpr(t.ladderOff, t.dprOverride, q.dpr);
         const timer = PERF_GPU.timer;
         const gpu = timer?.take() ?? null;
+        const now = performance.now();
+        trust.current = stepGpuTrust(trust.current ?? initialGpuTrust(now), {
+          now,
+          supported: timer !== null,
+          gpuMs: gpu ? gpu.frameMs : null,
+          frameMs,
+        });
+        const gpuWarn = trust.current.warn;
         const cpuMs = takeCpuMs();
         const lines = [
           `${fps} fps  interval ${frameMs.toFixed(1)} ms  CPU ${cpuMs === null ? '-' : cpuMs.toFixed(1)} ms`,
-          ...describeGpu(gpu, timer !== null),
+          ...describeGpu(gpu, timer !== null, gpuWarn),
           draws,
           `${programs} programs`,
           `stage ${q.stage} ${q.tier}  post ${postName(q.post)}  dpr ${dpr}`,
@@ -131,7 +142,7 @@ export function PerfHud() {
           'decisions:',
           ...t.decisions.map((d) => ` ${(d.t / 1000).toFixed(0)}s ${d.text}`),
         ];
-        node.textContent = openRef.current ? lines.join('\n') : lines.slice(0, 2).join('\n');
+        node.textContent = openRef.current ? lines.join('\n') : lines.slice(0, gpuWarn ? 3 : 2).join('\n');
         // Keep the last reading when the GPU had none this time (a few frames late, then fresh).
         const last = PERF_SNAPSHOT.current;
         PERF_SNAPSHOT.current = {
@@ -143,6 +154,7 @@ export function PerfHud() {
           cpuMs,
           gpu: gpu ?? last?.gpu ?? null,
           gpuSupported: timer !== null,
+          gpuWarn,
           draws: { scene, post, tris },
           programs,
           quality: { stage: q.stage, tier: q.tier, post: q.post },
