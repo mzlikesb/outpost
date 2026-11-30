@@ -52,7 +52,8 @@ export function describeGpu(gpu: GpuReading | null, supported: boolean, warn = f
   const warnLine = warn ? [GPU_WARN_TEXT] : [];
   if (!gpu) return ['GPU: reading...', ...warnLine];
   return [
-    `GPU ${gpu.frameMs.toFixed(2)} ms/frame`,
+    // Marked while the warning is on, so a copied value is not read as true (it may be an old one).
+    `GPU ${gpu.frameMs.toFixed(2)} ms/frame${warn ? ' (부정확)' : ''}`,
     ...warnLine,
     ...gpu.segments.filter((g) => g.ms > 0).map((g) => `  ${g.name} ${g.ms.toFixed(2)} ms`),
   ];

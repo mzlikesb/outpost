@@ -78,7 +78,11 @@ describe('GPU timer warning (011 D)', () => {
   });
 
   it('goes right under the GPU line, before the segments', () => {
-    expect(describeGpu(reading, true, true)).toEqual(['GPU 40.00 ms/frame', GPU_WARN_TEXT, '  scene 30.00 ms']);
+    expect(describeGpu(reading, true, true)).toEqual([
+      'GPU 40.00 ms/frame (부정확)',
+      GPU_WARN_TEXT,
+      '  scene 30.00 ms',
+    ]);
   });
 
   it('goes under "reading..." too', () => {
@@ -96,12 +100,14 @@ describe('GPU timer warning (011 D)', () => {
     const text = formatPerfSummary(snap, t, null, [], 0);
     expect(text).toContain('GPU timer warning: off');
     expect(text).not.toContain(GPU_WARN_TEXT);
+    expect(text).not.toContain('(부정확)');
   });
 
   it('says the GPU timer warning is on, with the warning under the GPU line', () => {
     const text = formatPerfSummary({ ...snap, gpuWarn: true }, t, null, [], 0);
     expect(text).toContain('GPU timer warning: on');
-    expect(text).toContain('GPU 19.50 ms/frame\n' + GPU_WARN_TEXT + '\n');
+    // QA 제안 3: the copied value is marked, so an old reading under the warning is not read as true.
+    expect(text).toContain('GPU 19.50 ms/frame (부정확)\n' + GPU_WARN_TEXT + '\n');
   });
 
   it('without a GPU timer there is no warning line', () => {

@@ -80,10 +80,17 @@ export function PerfHud() {
   useEffect(() => {
     const timer = createGpuTimer(gl.getContext() as unknown as TimerGl);
     PERF_GPU.timer = timer;
-    trust.current = null;
+    // The 3 s "reading..." clock starts with the timer. It starts over when the tab comes back
+    // (the refresh gap rule in `gpuTrust.ts` covers it too).
+    trust.current = initialGpuTrust(performance.now());
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') trust.current = initialGpuTrust(performance.now());
+    };
+    document.addEventListener('visibilitychange', onVisible);
     // Without a GPU timer the render is still wrapped, for the CPU time.
     const restore = instrumentRenderer(gl, timer);
     return () => {
+      document.removeEventListener('visibilitychange', onVisible);
       restore();
       PERF_GPU.timer = null;
     };
