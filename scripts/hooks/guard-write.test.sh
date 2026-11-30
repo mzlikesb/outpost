@@ -51,4 +51,10 @@ expect_session 0 "$repo" "$wt/AGENTS.md"
 expect_session 2 "$wt" "$repo/AGENTS.md"
 expect_session 0 "$wt" "$wt/AGENTS.md"
 
+# The block message points new work at origin/dev (plan 010 G).
+msg=$(jq -n --arg p "$main/AGENTS.md" --arg d "$tmp" '{tool_name:"Edit", tool_input:{file_path:$p}, cwd:$d}' |
+  GUARD_MAIN_CHECKOUT="$main" "$guard" 2>&1 >/dev/null)
+if grep -qF 'origin/dev' <<<"$msg" && ! grep -qF 'origin/main' <<<"$msg"; then echo "ok   block message names origin/dev"
+else echo "FAIL block message: $msg"; fail=1; fi
+
 exit $fail

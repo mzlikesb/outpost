@@ -1,7 +1,7 @@
 # 010 — 작업 목록
 
 - 플랜: `docs/plans/010-dev-branch.md`
-- 상태: 010-1 구현 중. 010-2 작업은 010-1 머지 뒤 채운다.
+- 상태: 010-1 머지(#129). 010-2 구현 중(base `dev`).
 
 ## 플랜 리뷰에서 넘어온 항목
 
@@ -66,3 +66,25 @@
 ### 010-1 Codex P1 반영 (#129 `e146b2a`, `codex-gate.jq:39`)
 
 - commit status는 SHA 단위라, base `dev` 판정은 **`codex-reviewed-dev`** 컨텍스트로 따로 올린다(base `main`·그 밖은 `codex-reviewed`). `dev` 보호의 필수 체크는 `ci`·`pr-check`·`actionlint`·`codex-reviewed-dev`(플랜 A.2의 `codex-reviewed`를 대신한다). `check-protection.sh`·`AGENTS.md`·`watch-pr.sh`도 같이 맞췄다
+
+## 010-2 작업
+
+base `dev`. 순차로 한 worktree(`chore/010-2-dev-flow`)에서 했다. 스크립트는 테스트를 먼저 쓰고 구현했다.
+
+| #   | 작업 | 담당 | 완료 조건 | 테스트 | 상태 |
+| --- | ---- | ---- | --------- | ------ | ---- |
+| 1   | `deploy.yml` `staging`: `dev` push → 고정 Preview `dev`(`wrangler preview --name dev`). production은 `refs/heads/main` push만 | 개발 리드 | staging·production의 `if`가 브랜치별로 갈리고, Cloudflare 토큰은 wrangler step에만, cleanup은 `pr-N`만 | `scripts/workflows.test.sh` | 완료 |
+| 2   | `pr-check.yml` 부트스트랩 fallback 제거(#129 QA 제안 3) | 개발 리드 | 기본 브랜치에 판정 스크립트가 없으면 실패, PR head checkout 없음 | `scripts/workflows.test.sh` | 완료 |
+| 3   | `check-protection.sh`: `main`·`dev` 필수 체크의 출처 `app_id`=15368(GitHub Actions) 대조(#130) | 개발 리드 | 출처 "아무 앱"·다른 앱·`checks[]` 없음이 차이로 나온다 | `scripts/check-protection.test.sh` | 완료 |
+| 4   | `neon-trigger.sh`: 첫 리뷰 diff 기준을 PR base로, `dev` 브랜치 push는 건너뜀 | 개발 리드 | base `dev`에 이미 있는 플랜은 리뷰 대상이 아니다, base `main`이면 지금처럼 | `scripts/hooks/neon-trigger.test.sh` | 완료 |
+| 5   | `guard-bash.sh`·`guard-write.sh` 안내 문구 `origin/main` → `origin/dev`(규칙 추가 없음). `release/*` 자르기 push가 지금 규칙으로 허용되는지 확인 | 개발 리드 | 문구 확인, `<sha>:refs/heads/release/*`·detached worktree의 `HEAD:refs/heads/release/*`·`--delete release/*` 허용, `dev` worktree에서는 거절 | `scripts/hooks/guard-bash.test.sh`, `guard-write.test.sh` | 완료 |
+| 6   | `scripts/release-notes.sh`: 릴리스 PR 본문 초안 | 개발 리드 | first-parent 커밋의 `(#N)`·복구 merge의 `#N`, 등급(라벨), PR별·전체 하네스 여부(릴리스 head의 CODEOWNERS), 템플릿 필수 줄(`- 등급: 릴리스`, `- 관련 이슈: 없음`), merge commit 안내, Preview·staging. 빈 범위 exit 1, 잘못된 인자·ref exit 2 | `scripts/release-notes.test.sh` | 완료 |
+| 7   | `watch-pr.sh` base `dev` → `codex-reviewed-dev` | 개발 리드 | 010-1에서 이미 반영. 확인만 | `scripts/watch-pr.test.sh` | 확인 |
+| 8   | 스킬(`start-task`·`retro`)과 문서(`AGENTS.md`·`CLAUDE.md`·`docs/how-it-was-built.md`)를 `dev` 흐름으로. 릴리스 절차(자르기·본문·리뷰·merge commit·R1c 수정·복구) | 개발 리드 | 플랜 G 문서 목록, 메인 체크아웃은 `main`을 따라가고 하네스 변경은 릴리스 뒤 반영 | — | 완료 |
+
+### 첫 실전에서 확인할 것 (010-2 머지 뒤)
+
+- 플랜 Verification "첫 실전" 목록 전부
+- `pull_request_review` 이벤트로 돈 `pr-check`가 head의 필수 체크를 실제로 갱신하는가(#129 QA 질문 2). 010-2가 그 첫 대상이다: 사용자 Approve 뒤 `pr-check`가 초록이 되는지 본다
+- `dev` push 뒤 Actions `deploy` · `staging`이 돌고 https://dev-outpost.mintzzzzz42.workers.dev 가 뜨는가
+- 첫 릴리스 PR에서 `scripts/release-notes.sh` 본문이 `pr-check` 릴리스 규칙을 통과하는가

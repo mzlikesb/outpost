@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
   push:
-    branches: [main]
+    branches: [main, dev]
 
 permissions:
   contents: read
@@ -80,8 +80,39 @@ jobs:
           PREVIEW_NAME: pr-${{ github.event.pull_request.number }}
         run: npx wrangler preview delete --name "$PREVIEW_NAME" --skip-confirmation
 
+  # staging: every dev push goes to the fixed Preview "dev" (plan 010 D), uploaded exactly like
+  # a PR Preview, so it has its own Durable Object storage and never touches production.
+  # The PR cleanup job deletes only pr-<N>, so this Preview stays.
+  staging:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: staging
+      cancel-in-progress: true
+    env:
+      PREVIEW_NAME: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Upload staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler preview --name "$PREVIEW_NAME" --json > preview.out
+          sed -n '/^{/,$p' preview.out > preview.json
+          url=$(jq -er '.preview.urls[0]' preview.json)
+          echo "Staging (dev ${GITHUB_SHA:0:7}): $url" >> "$GITHUB_STEP_SUMMARY"
+
   production:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production

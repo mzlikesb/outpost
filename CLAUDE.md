@@ -11,7 +11,7 @@
 
 ## neon 호출 (Gemini 모델, Antigravity CLI `agy`)
 
-neon은 리뷰만 한다. **훅이 자동으로 부른다**(`scripts/hooks/neon-trigger.sh`, PostToolUse): `gh pr create`나 `git push` 직후, 그 브랜치 PR이 `stage:plan-review`이고 마지막 neon 리뷰 이후 플랜 파일(`docs/plans/NNN-*.md`, tasks·qa 제외)이 바뀌었으면 백그라운드로 실행하고 끝나면 herdr 알림을 띄운다. 에이전트가 따로 부를 필요는 없다.
+neon은 리뷰만 한다. **훅이 자동으로 부른다**(`scripts/hooks/neon-trigger.sh`, PostToolUse): `gh pr create`나 `git push` 직후, 그 브랜치 PR이 `stage:plan-review`이고 마지막 neon 리뷰(첫 리뷰는 PR base — 보통 `dev` — 에서 갈라진 지점) 이후 플랜 파일(`docs/plans/NNN-*.md`, tasks·qa 제외)이 바뀌었으면 백그라운드로 실행하고 끝나면 herdr 알림을 띄운다. 에이전트가 따로 부를 필요는 없다.
 
 1. 실제 실행은 `scripts/neon-review.sh <PR 번호> docs/plans/NNN-*.md`가 한다(수동으로 다시 돌릴 때도 이것만 쓴다). 스크립트가 `agy -p`(읽기 전용, 도구 없이 플랜을 프롬프트로 받음)를 돌리고, 결과를 에이전트 세션의 gh 계정(`chillingdaisy-worker1`)으로 PR에 `neon review` 코멘트로 게시한다. 본문의 `@` 멘션은 무력화한다
 2. 스크립트를 거치지 않고 `neon review` 코멘트를 직접 달면 훅이 막는다
@@ -31,7 +31,10 @@ neon은 리뷰만 한다. **훅이 자동으로 부른다**(`scripts/hooks/neon-
 
 ## PR 감시와 리뷰 반영
 
-GitHub 코멘트는 로컬 훅이 감지할 수 없다. 그래서 PR을 열거나 ready로 바꾸면 기획 에이전트가 Monitor 도구로 `scripts/watch-pr.sh <PR 번호>`를 띄워 둔다(1분 간격, PR이 머지·종료되면 스스로 끝난다). 새 코멘트·리뷰가 한 줄씩 알림으로 온다.
+GitHub 코멘트는 로컬 훅이 감지할 수 없다. 그래서 PR을 열거나 ready로 바꾸면 기획 에이전트가 Monitor 도구로 `scripts/watch-pr.sh <PR 번호>`를 띄워 둔다(1분 간격, PR이 머지·종료되면 스스로 끝난다). 새 코멘트·리뷰가 한 줄씩 알림으로 온다. Codex 판정 상태가 head에서 success가 되면 한 번 알린다(base `dev`는 `codex-reviewed-dev`, 릴리스 PR은 `codex-reviewed`).
+
+- base `dev`의 small은 그 상태가 초록이면 사람 Approve 없이 자동 머지된다. 그래서 Codex 지적은 "막지 않음"으로 판단해도 무시하지 않는다. 반영해서 다시 리뷰받거나, 이슈로 넘기고 PR 코멘트에 근거를 남긴 뒤 사용자에게 Approve(탈출구)를 요청한다. 같은 head로 재리뷰를 요청해 통과시키려 하지 않는다
+- 사용자 Approve가 필요한 PR(large, 보호 경로를 건드린 small, 릴리스)은 Codex가 끝나면 "Approve·머지 가능" 코멘트를 단다
 
 - **AI 리뷰(`[codex]`, `[neon]`)는 바로 반영**한다. 반영 후 push하고, PR 본문 리뷰 기록 표를 갱신하고, 코드가 바뀌었으면 새 SHA로 `@codex review`를 다시 요청한다
 - **사용자 코멘트(`[user]`)는 정리만** 한다(막는 문제·제안·질문). 반영은 사용자가 "리뷰 끝났어"라고 한 뒤에 한다
