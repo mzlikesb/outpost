@@ -8,7 +8,9 @@ function fakeGl(opts: { ext?: boolean; disjoint?: boolean } = {}) {
   let open: number | null = null;
   const ns = new Map<number, number>();
   let lastBegun = -1;
-  const gl: TimerGl & { cost: number } = {
+  const hold = new Set<number>();
+  const gl: TimerGl & { cost: number; hold: Set<number> } = {
+    hold,
     QUERY_RESULT: 1,
     QUERY_RESULT_AVAILABLE: 2,
     cost: 1e6,
@@ -28,7 +30,8 @@ function fakeGl(opts: { ext?: boolean; disjoint?: boolean } = {}) {
       open = null;
       log.push('e');
     },
-    getQueryParameter: (q, p) => (p === 2 ? q !== lastBegun || open === null : ns.get(q as number)),
+    getQueryParameter: (q, p) =>
+      p === 2 ? !hold.has(q as number) && (q !== lastBegun || open === null) : ns.get(q as number),
     getParameter: () => opts.disjoint === true,
   };
   return { gl, log };
@@ -56,6 +59,7 @@ describe('GpuTimer', () => {
       timer.begin(a);
       timer.end();
     }
+    timer.newFrame();
     timer.poll();
     const r = timer.take()!;
     expect(r.frameMs).toBeCloseTo(1);
@@ -73,6 +77,7 @@ describe('GpuTimer', () => {
     timer.begin(shadow);
     timer.end();
     timer.end();
+    timer.newFrame();
     expect(log).toEqual(['b0', 'e', 'b1', 'e', 'b2', 'e']);
     timer.poll();
     const r = timer.take()!;
@@ -82,6 +87,36 @@ describe('GpuTimer', () => {
       { name: 'shadow', ms: 1 },
     ]);
     expect(r.frameMs).toBeCloseTo(3);
+  });
+
+  it('a frame counts only once all its segments are read (no partial sums)', () => {
+    const { gl } = fakeGl();
+    const timer = createGpuTimer(gl)!;
+    const a = timer.nameIndex('a');
+    timer.newFrame();
+    timer.begin(a);
+    timer.end();
+    timer.begin(a);
+    timer.end();
+    timer.newFrame();
+    gl.hold.add(1);
+    timer.poll();
+    expect(timer.take()).toBeNull();
+    gl.hold.delete(1);
+    timer.poll();
+    expect(timer.take()!.frameMs).toBeCloseTo(2);
+  });
+
+  it('an unfinished frame is not counted even when all its queries are read', () => {
+    const timer = createGpuTimer(fakeGl().gl)!;
+    timer.newFrame();
+    timer.begin(timer.nameIndex('a'));
+    timer.end();
+    timer.poll();
+    expect(timer.take()).toBeNull();
+    timer.newFrame();
+    timer.poll();
+    expect(timer.take()!.frameMs).toBeCloseTo(1);
   });
 
   it('drops a disjoint reading instead of reporting it', () => {

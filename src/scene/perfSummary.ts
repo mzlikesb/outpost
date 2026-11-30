@@ -14,7 +14,10 @@ export interface PerfSnapshot {
   /** The dpr the canvas renders at. */
   dpr: number;
   fps: number;
+  /** Frame interval (1000 / fps), not CPU time. */
   frameMs: number;
+  /** JS time per frame: frame callbacks start to the last `gl.render` end. Null: none read yet. */
+  cpuMs: number | null;
   /** Null: no GPU timer on this device. A reading with no frames yet is also null here. */
   gpu: GpuReading | null;
   gpuSupported: boolean;
@@ -41,7 +44,7 @@ export function describeLadder(state: QualityState | null, now: number): string[
 }
 
 export function describeGpu(gpu: GpuReading | null, supported: boolean): string[] {
-  if (!supported) return ['GPU timer: none (CPU frame ms only)'];
+  if (!supported) return ['GPU timer: none (frame interval and CPU ms only)'];
   if (!gpu) return ['GPU: reading...'];
   return [
     `GPU ${gpu.frameMs.toFixed(2)} ms/frame`,
@@ -71,7 +74,7 @@ export function formatPerfSummary(
 ): string {
   const lines = [
     `screen ${snap.screen.w}x${snap.screen.h} | device dpr ${snap.deviceDpr} | render dpr ${snap.dpr}`,
-    `${snap.fps} fps | CPU frame ${snap.frameMs.toFixed(1)} ms`,
+    `${snap.fps} fps | frame interval ${snap.frameMs.toFixed(1)} ms | CPU ${snap.cpuMs === null ? '-' : snap.cpuMs.toFixed(1) + ' ms'}`,
     ...describeGpu(snap.gpu, snap.gpuSupported),
     `draws ${snap.draws.scene} + ${snap.draws.post} post | ${snap.draws.tris} tris | ${snap.programs} programs`,
     `quality: stage ${snap.quality.stage} ${snap.quality.tier} post ${postName(snap.quality.post)}`,

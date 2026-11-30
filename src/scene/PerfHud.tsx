@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type R
 import { chromaDebug, triggerChromaDebug } from './chroma';
 import { createGpuTimer, type TimerGl } from './gpuTimer';
 import { POST_INFO } from './perf';
-import { PERF_GPU, instrumentRenderer } from './perfGpu';
+import { PERF_GPU, instrumentRenderer, markFrameStart, takeCpuMs } from './perfGpu';
 import {
   DPR_CHOICES,
   PASS_KEYS,
@@ -50,7 +50,7 @@ function Row(props: { label: string; children: ReactNode }) {
 
 /**
  * `?perf` profiling HUD (#134; the older FPS readout and the forced-low and blackout switches are in
- * it too). Numbers go to the DOM twice a second (no React state): FPS, CPU frame ms, GPU ms per frame
+ * it too). Numbers go to the DOM twice a second (no React state): FPS, frame interval and CPU ms, GPU ms per frame
  * and per pass (`EXT_disjoint_timer_query_webgl2`, see `gpuTimer.ts`), draw calls, the quality
  * ladder's state and its last decisions. Buttons switch each post-processing pass, the shadow, the
  * shadow map size and a fixed dpr, and stop the ladder (rules in `perfTools.ts`); "copy" puts a
@@ -74,7 +74,7 @@ export function PerfHud() {
   useEffect(() => {
     const timer = createGpuTimer(gl.getContext() as unknown as TimerGl);
     PERF_GPU.timer = timer;
-    if (!timer) return;
+    // Without a GPU timer the render is still wrapped, for the CPU time.
     const restore = instrumentRenderer(gl, timer);
     return () => {
       restore();
@@ -84,6 +84,7 @@ export function PerfHud() {
 
   // Before every render: a new frame for the timer, and collect what the GPU has finished.
   useFrame(() => {
+    markFrameStart(performance.now());
     const t = PERF_GPU.timer;
     if (!t) return;
     t.newFrame();
@@ -110,8 +111,9 @@ export function PerfHud() {
       const dpr = effectiveDpr(t.ladderOff, t.dprOverride, q.dpr);
       const timer = PERF_GPU.timer;
       const gpu = timer?.take() ?? null;
+      const cpuMs = takeCpuMs();
       const lines = [
-        `${fps} fps  CPU ${frameMs.toFixed(1)} ms`,
+        `${fps} fps  interval ${frameMs.toFixed(1)} ms  CPU ${cpuMs === null ? '-' : cpuMs.toFixed(1)} ms`,
         ...describeGpu(gpu, timer !== null),
         draws,
         `${programs} programs`,
@@ -129,6 +131,7 @@ export function PerfHud() {
         dpr,
         fps,
         frameMs,
+        cpuMs,
         gpu: gpu ?? last?.gpu ?? null,
         gpuSupported: timer !== null,
         draws: { scene, post, tris },

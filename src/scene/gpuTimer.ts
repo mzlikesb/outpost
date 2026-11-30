@@ -44,7 +44,15 @@ export class GpuTimer {
   private readonly stack = new Int8Array(MAX_DEPTH);
   private open = 0;
   private frame = 0;
-  private lastCounted = -1;
+  /** Per frame (ring by frame id): how many queries were started, and the id it is for. */
+  private readonly startedFrame = new Int32Array(256).fill(-1);
+  private readonly startedCount = new Int32Array(256);
+  /** The frame being collected: partial sums stay here until every query of it is read. */
+  private accFrame = -1;
+  private accCount = 0;
+  private accTotal = 0;
+  private accBad = false;
+  private readonly acc = new Float64Array(MAX_NAMES);
   private readonly sums = new Float64Array(MAX_NAMES);
   private total = 0;
   private frames = 0;
@@ -98,6 +106,12 @@ export class GpuTimer {
     this.pending[slot] = 1;
     this.slotName[slot] = name;
     this.slotFrame[slot] = this.frame;
+    const k = this.frame & 255;
+    if (this.startedFrame[k] !== this.frame) {
+      this.startedFrame[k] = this.frame;
+      this.startedCount[k] = 0;
+    }
+    this.startedCount[k] = (this.startedCount[k] ?? 0) + 1;
     this.cur = slot;
     this.head = (slot + 1) % SLOTS;
     this.count += 1;
@@ -111,7 +125,10 @@ export class GpuTimer {
 
   /** Collects the queries that finished, oldest first, and stops at the first that did not. */
   poll(): void {
-    if (this.count === 0) return;
+    if (this.count === 0) {
+      this.commitIfComplete();
+      return;
+    }
     let checkedDisjoint = false;
     let disjoint = false;
     while (this.count > 0) {
@@ -123,21 +140,44 @@ export class GpuTimer {
         checkedDisjoint = true;
         disjoint = this.gl.getParameter(this.ext.GPU_DISJOINT_EXT) === true;
       }
-      if (!disjoint) {
+      const f = this.slotFrame[slot] ?? 0;
+      if (f !== this.accFrame) this.resetAcc(f);
+      if (disjoint) {
+        this.accBad = true;
+      } else {
         const ms = Number(this.gl.getQueryParameter(q, this.gl.QUERY_RESULT)) / 1e6;
         const name = this.slotName[slot] ?? 0;
-        this.sums[name] = (this.sums[name] ?? 0) + ms;
-        this.total += ms;
-        const f = this.slotFrame[slot] ?? 0;
-        if (f !== this.lastCounted) {
-          this.lastCounted = f;
-          this.frames += 1;
-        }
+        this.acc[name] = (this.acc[name] ?? 0) + ms;
+        this.accTotal += ms;
       }
+      this.accCount += 1;
       this.pending[slot] = 0;
       this.tail = (slot + 1) % SLOTS;
       this.count -= 1;
+      this.commitIfComplete();
     }
+    this.commitIfComplete();
+  }
+
+  private resetAcc(frame: number): void {
+    this.accFrame = frame;
+    this.accCount = 0;
+    this.accTotal = 0;
+    this.accBad = false;
+    this.acc.fill(0);
+  }
+
+  /** A frame counts only when it is over (no more segments start in it) and all of them are read. */
+  private commitIfComplete(): void {
+    if (this.accFrame < 0 || this.accFrame >= this.frame) return;
+    const k = this.accFrame & 255;
+    if (this.startedFrame[k] !== this.accFrame || this.accCount < (this.startedCount[k] ?? 0)) return;
+    if (!this.accBad) {
+      for (let i = 0; i < MAX_NAMES; i++) this.sums[i] = (this.sums[i] ?? 0) + (this.acc[i] ?? 0);
+      this.total += this.accTotal;
+      this.frames += 1;
+    }
+    this.accFrame = -1;
   }
 
   /** The mean per frame since the last call, then starts over; null when no frame was read. */

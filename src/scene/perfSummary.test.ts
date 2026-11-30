@@ -9,6 +9,7 @@ const snap: PerfSnapshot = {
   dpr: 2,
   fps: 48,
   frameMs: 20.8,
+  cpuMs: 6.3,
   gpu: {
     frameMs: 19.5,
     segments: [
@@ -37,7 +38,7 @@ describe('formatPerfSummary', () => {
     expect(text.startsWith('```\n') && text.endsWith('\n```')).toBe(true);
     expect(text.match(/```/g)).toHaveLength(2);
     expect(text).toContain('screen 1440x900 | device dpr 2 | render dpr 2');
-    expect(text).toContain('48 fps | CPU frame 20.8 ms');
+    expect(text).toContain('48 fps | frame interval 20.8 ms | CPU 6.3 ms');
     expect(text).toContain('GPU 19.50 ms/frame');
     expect(text).toContain('  scene 8.10 ms');
     expect(text).not.toContain('shadow 0.00');
@@ -50,7 +51,8 @@ describe('formatPerfSummary', () => {
   it('without a GPU timer says so and keeps the CPU ms', () => {
     const text = formatPerfSummary({ ...snap, gpu: null, gpuSupported: false }, t, null, [], 0);
     expect(text).toContain('GPU timer: none');
-    expect(text).toContain('CPU frame 20.8 ms');
+    expect(text).toContain('frame interval 20.8 ms');
+    expect(formatPerfSummary({ ...snap, cpuMs: null }, t, null, [], 0)).toContain('| CPU -');
     expect(text).toContain('decisions: none');
   });
 
