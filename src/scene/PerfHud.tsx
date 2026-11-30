@@ -1,21 +1,61 @@
 import { Html } from '@react-three/drei';
-import { useFrame } from '@react-three/fiber';
-import { useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { chromaDebug, triggerChromaDebug } from './chroma';
+import { createGpuTimer, type TimerGl } from './gpuTimer';
 import { POST_INFO } from './perf';
+import { PERF_GPU, instrumentRenderer, markFrameStart, takeCpuMs } from './perfGpu';
+import {
+  DPR_CHOICES,
+  PASS_KEYS,
+  PASS_LABELS,
+  PERF_LADDER,
+  SHADOW_SIZES,
+  effectiveDpr,
+  usePerfTools,
+} from './perfTools';
+import { PERF_SNAPSHOT, describeGpu, describeLadder, formatPerfSummary, postName } from './perfSummary';
 import { useReducedMotion } from './useReducedMotion';
-import { useQuality } from './qualityStore';
+import { getTier, useQuality } from './qualityStore';
 import './scene.css';
 
 const INTERVAL = 0.5;
 const stop = (e: MouseEvent | PointerEvent) => e.stopPropagation();
-const POST_NAMES = ['full', 'no-ao', 'no-bloom', 'off'];
+
+function Btn(props: { on?: boolean; onPress: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      className="perf-hud-toggle"
+      aria-pressed={props.on}
+      onPointerDown={stop}
+      onClick={(e) => {
+        stop(e);
+        props.onPress();
+      }}
+    >
+      {props.children}
+    </button>
+  );
+}
+
+function Row(props: { label: string; children: ReactNode }) {
+  return (
+    <div className="perf-hud-row">
+      <span className="perf-hud-label">{props.label}</span>
+      {props.children}
+    </div>
+  );
+}
 
 /**
- * FPS, draw calls (scene and post-processing apart), triangles, shader programs, the quality stage
- * and the post-processing step, written to the DOM twice a second (no React state), plus the
- * forced-low toggle that walks the quality ladder (plan 007 C.11), and a debug trigger for the
- * blackout colour hit with a slow (2 s) option (#108). None of it is shown without `?perf`.
+ * `?perf` profiling HUD (#134; the older FPS readout and the forced-low and blackout switches are in
+ * it too). Numbers go to the DOM twice a second (no React state): FPS, frame interval and CPU ms, GPU ms per frame
+ * and per pass (`EXT_disjoint_timer_query_webgl2`, see `gpuTimer.ts`), draw calls, the quality
+ * ladder's state and its last decisions. Buttons switch each post-processing pass, the shadow, the
+ * shadow map size and a fixed dpr, and stop the ladder (rules in `perfTools.ts`); "copy" puts a
+ * summary on the clipboard for the issue. Folded to one line on phones at first. None of it is
+ * shown without `?perf`.
  */
 export function PerfHud() {
   const el = useRef<HTMLDivElement>(null);
@@ -24,69 +64,170 @@ export function PerfHud() {
   const forceLow = useQuality((s) => s.forceLow);
   const reduced = useReducedMotion();
   const [slow, setSlow] = useState(chromaDebug.slow);
+  const [open, setOpen] = useState(() => getTier() !== 'mobile');
+  const [copied, setCopied] = useState<'' | 'ok' | 'fail'>('');
+  const gl = useThree((s) => s.gl);
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+  const tools = usePerfTools();
 
-  useFrame(({ gl }, delta) => {
+  // The GPU timer and the renderer's segments (scene, shadow map); the composer's passes are
+  // wrapped by `PostStack` (it lives in the lazy chunk).
+  useEffect(() => {
+    const timer = createGpuTimer(gl.getContext() as unknown as TimerGl);
+    PERF_GPU.timer = timer;
+    // Without a GPU timer the render is still wrapped, for the CPU time.
+    const restore = instrumentRenderer(gl, timer);
+    return () => {
+      restore();
+      PERF_GPU.timer = null;
+    };
+  }, [gl]);
+
+  // Before every render: a new frame for the timer, and collect what the GPU has finished.
+  useFrame(() => {
+    markFrameStart(performance.now());
+    const t = PERF_GPU.timer;
+    if (!t) return;
+    t.newFrame();
+    t.poll();
+  }, -1000);
+
+  // Per frame: two numbers, nothing else. The reading, formatting and DOM write run on a timer below.
+  useFrame((_, delta) => {
     frames.current += 1;
     elapsed.current += delta;
-    if (elapsed.current < INTERVAL) return;
-    const node = el.current;
-    if (node) {
-      // Under the composer the scene's own draws (read right after the render pass, R6) and the
-      // post-processing passes' are apart; the budget (100) is for the scene.
-      const draws = POST_INFO.on
-        ? `${POST_INFO.scene} draws\n+${POST_INFO.total - POST_INFO.scene} post\n${POST_INFO.sceneTriangles} tris`
-        : `${gl.info.render.calls} draws\n${gl.info.render.triangles} tris`;
-      const programs = gl.info.programs?.length ?? 0;
-      const { stage, tier, dpr, post } = useQuality.getState();
-      node.textContent =
-        `${Math.round(frames.current / elapsed.current)} fps\n${draws}\n` +
-        `${programs} programs\nstage ${stage} ${tier}\npost ${POST_NAMES[post] ?? post}\ndpr ${dpr}`;
-    }
-    frames.current = 0;
-    elapsed.current = 0;
   });
+
+  useEffect(() => {
+    const refresh = () => {
+      if (frames.current === 0) return;
+      const node = el.current;
+      if (node) {
+        // Under the composer the scene's own draws (read right after the render pass, R6) and the
+        // post-processing passes' are apart; the budget (100) is for the scene.
+        const post = POST_INFO.on ? POST_INFO.total - POST_INFO.scene : 0;
+        const scene = POST_INFO.on ? POST_INFO.scene : gl.info.render.calls;
+        const tris = POST_INFO.on ? POST_INFO.sceneTriangles : gl.info.render.triangles;
+        const draws = POST_INFO.on ? `${scene} draws\n+${post} post\n${tris} tris` : `${scene} draws\n${tris} tris`;
+        const programs = gl.info.programs?.length ?? 0;
+        const q = useQuality.getState();
+        const t = usePerfTools.getState();
+        const fps = Math.round(frames.current / elapsed.current);
+        const frameMs = (elapsed.current / frames.current) * 1000;
+        const dpr = effectiveDpr(t.ladderOff, t.dprOverride, q.dpr);
+        const timer = PERF_GPU.timer;
+        const gpu = timer?.take() ?? null;
+        const cpuMs = takeCpuMs();
+        const lines = [
+          `${fps} fps  interval ${frameMs.toFixed(1)} ms  CPU ${cpuMs === null ? '-' : cpuMs.toFixed(1)} ms`,
+          ...describeGpu(gpu, timer !== null),
+          draws,
+          `${programs} programs`,
+          `stage ${q.stage} ${q.tier}  post ${postName(q.post)}  dpr ${dpr}`,
+          ...describeLadder(PERF_LADDER.state, performance.now()),
+          'decisions:',
+          ...t.decisions.map((d) => ` ${(d.t / 1000).toFixed(0)}s ${d.text}`),
+        ];
+        node.textContent = openRef.current ? lines.join('\n') : lines.slice(0, 2).join('\n');
+        // Keep the last reading when the GPU had none this time (a few frames late, then fresh).
+        const last = PERF_SNAPSHOT.current;
+        PERF_SNAPSHOT.current = {
+          screen: { w: window.innerWidth, h: window.innerHeight },
+          deviceDpr: window.devicePixelRatio,
+          dpr,
+          fps,
+          frameMs,
+          cpuMs,
+          gpu: gpu ?? last?.gpu ?? null,
+          gpuSupported: timer !== null,
+          draws: { scene, post, tris },
+          programs,
+          quality: { stage: q.stage, tier: q.tier, post: q.post },
+        };
+      }
+      frames.current = 0;
+      elapsed.current = 0;
+    };
+    const id = window.setInterval(refresh, INTERVAL * 1000);
+    return () => window.clearInterval(id);
+  }, [gl]);
+
+  const copy = () => {
+    const snap = PERF_SNAPSHOT.current;
+    if (!snap) return setCopied('fail');
+    const t = usePerfTools.getState();
+    const text = formatPerfSummary(snap, t, PERF_LADDER.state, t.decisions, performance.now());
+    navigator.clipboard.writeText(text).then(
+      () => setCopied('ok'),
+      () => setCopied('fail'),
+    );
+  };
 
   return (
     <Html fullscreen style={{ pointerEvents: 'none' }}>
-      <div className="perf-hud">
+      <div className="perf-hud" data-open={open}>
         <div ref={el} className="perf-hud-text" />
-        <button
-          type="button"
-          className="perf-hud-toggle"
-          aria-pressed={forceLow}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            useQuality.getState().setForceLow(!forceLow);
-          }}
-        >
-          {forceLow ? 'forced low: on' : 'forced low: off'}
-        </button>
-        {/* The blackout colour hit on this screen only (#108): no store change, nothing sent. */}
-        <button
-          type="button"
-          className="perf-hud-toggle"
-          onPointerDown={stop}
-          onClick={(e) => {
-            stop(e);
-            triggerChromaDebug(performance.now());
-          }}
-        >
-          {reduced ? '정전 효과 (동작 줄이기: 꺼짐)' : '정전 효과'}
-        </button>
-        <button
-          type="button"
-          className="perf-hud-toggle"
-          aria-pressed={slow}
-          onPointerDown={stop}
-          onClick={(e) => {
-            stop(e);
-            chromaDebug.slow = !slow;
-            setSlow(!slow);
-          }}
-        >
-          {slow ? '느리게: 켬' : '느리게: 끔'}
-        </button>
+        <div className="perf-hud-row">
+          <Btn onPress={() => setOpen(!open)}>{open ? '접기' : '펼치기'}</Btn>
+          <Btn onPress={copy}>{copied === 'ok' ? '복사됨' : copied === 'fail' ? '복사 실패' : '요약 복사'}</Btn>
+        </div>
+        {open && (
+          <>
+            <Row label="pass">
+              {PASS_KEYS.map((k) => (
+                <Btn key={k} on={!tools.passes[k]} onPress={() => tools.setPass(k, !tools.passes[k])}>
+                  {PASS_LABELS[k]} {tools.passes[k] ? 'on' : 'off'}
+                </Btn>
+              ))}
+            </Row>
+            <Row label="shadow">
+              <Btn on={!tools.shadow} onPress={() => tools.setShadow(!tools.shadow)}>
+                {tools.shadow ? 'on' : 'off'}
+              </Btn>
+              {SHADOW_SIZES.map((n) => (
+                <Btn key={n} on={tools.shadowSize === n} onPress={() => tools.setShadowSize(n)}>
+                  {n}
+                </Btn>
+              ))}
+            </Row>
+            <Row label="dpr">
+              <Btn on={tools.dprOverride === null} onPress={() => tools.setDpr(null)}>
+                auto
+              </Btn>
+              {DPR_CHOICES.map((d) => (
+                <Btn key={d} on={tools.ladderOff && tools.dprOverride === d} onPress={() => tools.setDpr(d)}>
+                  {d}
+                </Btn>
+              ))}
+            </Row>
+            <Row label="ladder">
+              <Btn on={tools.ladderOff} onPress={() => tools.setLadderOff(!tools.ladderOff)}>
+                {tools.ladderOff ? 'stopped' : 'running'}
+              </Btn>
+              <Btn on={forceLow} onPress={() => useQuality.getState().setForceLow(!forceLow)}>
+                {forceLow ? 'forced low: on' : 'forced low: off'}
+              </Btn>
+            </Row>
+            <Row label="fx">
+              {/* The blackout colour hit on this screen only (#108): no store change, nothing sent. */}
+              <Btn onPress={() => triggerChromaDebug(performance.now())}>
+                {reduced ? '정전 효과 (동작 줄이기: 꺼짐)' : '정전 효과'}
+              </Btn>
+              <Btn
+                on={slow}
+                onPress={() => {
+                  chromaDebug.slow = !slow;
+                  setSlow(!slow);
+                }}
+              >
+                {slow ? '느리게: 켬' : '느리게: 끔'}
+              </Btn>
+            </Row>
+          </>
+        )}
       </div>
     </Html>
   );

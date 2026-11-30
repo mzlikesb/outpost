@@ -127,3 +127,53 @@ describe('createQualityLoop', () => {
     expect(useQuality.getState().stage).toBeGreaterThan(0);
   });
 });
+
+describe('createQualityLoop, ?perf hooks', () => {
+  function perfSetup(paused: { on: boolean }) {
+    const meter = new FpsMeter();
+    const env = { t: 0 };
+    const decisions: string[] = [];
+    const states: number[] = [];
+    const loop = createQualityLoop({
+      meter,
+      startedAt: () => 0,
+      isHidden: () => false,
+      now: () => env.t,
+      paused: () => paused.on,
+      observe: { onState: (s) => states.push(s.stage), onDecision: (d) => decisions.push(d.text) },
+    });
+    const runTo = (until: number, fps: number) => {
+      while (env.t < until) {
+        for (let i = 0; i < fps * (SAMPLE_MS / 1000); i++) meter.push(1 / fps);
+        env.t += SAMPLE_MS;
+        loop.tick();
+      }
+    };
+    return { runTo, decisions, states };
+  }
+
+  it('reports a decision with its reason to the observer', () => {
+    const { runTo, decisions } = perfSetup({ on: false });
+    runTo(WARMUP_MS + DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
+    expect(decisions).toEqual(['drop 0→3 fps 10<50']); // dpr 1 in the test env: stages 0, 3, 4
+  });
+
+  it('a paused ladder samples nothing and decides nothing, then starts clean', () => {
+    const paused = { on: true };
+    const { runTo, decisions } = perfSetup(paused);
+    runTo(WARMUP_MS + 3 * DOWN_HOLD_MS, 10);
+    expect(decisions).toEqual([]);
+    expect(useQuality.getState().stage).toBe(0);
+    expect(useQuality.getState().post).toBe(POST_OFF);
+    paused.on = false;
+    // The hold counts from the resume: one sample after it is not enough to drop.
+    runTo(WARMUP_MS + 3 * DOWN_HOLD_MS + SAMPLE_MS, 10);
+    expect(decisions).toEqual([]);
+  });
+
+  it('without the hooks the loop is as before (no observer, never paused)', () => {
+    const { runTo } = setup();
+    runTo(WARMUP_MS + DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
+    expect(useQuality.getState().stage + useQuality.getState().post).toBeGreaterThan(0);
+  });
+});

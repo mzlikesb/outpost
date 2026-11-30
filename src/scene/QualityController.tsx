@@ -1,6 +1,8 @@
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
+import { PERF_ENABLED } from './perf';
+import { PERF_LADDER, usePerfTools } from './perfTools';
 import { FpsMeter, SAMPLE_MS } from './quality';
 import { createQualityLoop } from './qualityLoop';
 import { useQuality, watchDevicePixelRatio } from './qualityStore';
@@ -26,6 +28,16 @@ export function QualityController() {
       startedAt: () => startedAt.current,
       isHidden: () => document.hidden,
       now: () => performance.now(),
+      // `?perf` only: without it the loop gets neither and behaves as before.
+      ...(PERF_ENABLED && {
+        paused: () => usePerfTools.getState().ladderOff,
+        observe: {
+          onState: (s) => {
+            PERF_LADDER.state = s;
+          },
+          onDecision: (d) => usePerfTools.getState().logDecision(d),
+        },
+      }),
     });
     const id = window.setInterval(loop.tick, SAMPLE_MS);
     document.addEventListener('visibilitychange', loop.onVisibility);

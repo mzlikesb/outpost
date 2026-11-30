@@ -22,6 +22,9 @@ import { useStore } from '../../store';
 import { chromaOffsetAt } from '../chroma';
 import { BLOOM_THRESHOLD, setComposerGain } from '../fx/fxGain';
 import { PERF_ENABLED, POST_INFO } from '../perf';
+import { PERF_GPU } from '../perfGpu';
+import { usePerfTools } from '../perfTools';
+import { instrumentComposer } from './perfPasses';
 import { usePost } from '../postStore';
 import { POST_NO_AO, POST_NO_BLOOM } from '../quality';
 import { useReducedMotion } from '../useReducedMotion';
@@ -111,6 +114,14 @@ export function PostStack({ post }: { post: number }) {
   const chroma = useChromaPulse();
   useFramebufferCheck(composer);
   useFrameCount();
+  // `?perf`: per-pass GPU timing and the pass switches. Without them the timer is null and every
+  // switch is on, so the chain below is the same.
+  const passes = usePerfTools((s) => s.passes);
+  useFrame(() => {
+    const timer = PERF_GPU.timer;
+    const c = composer.current;
+    if (timer && c) instrumentComposer(c, timer);
+  });
   useEffect(() => {
     setComposerGain(true);
     return () => setComposerGain(false);
@@ -124,17 +135,28 @@ export function PostStack({ post }: { post: number }) {
       stencilBuffer
       renderPass={countingRenderPass}
     >
-      <N8AO enabled={post < POST_NO_AO} aoRadius={1.6} intensity={2.2} distanceFalloff={1} quality="medium" halfRes />
-      {post < POST_NO_BLOOM ? (
+      <N8AO
+        enabled={post < POST_NO_AO && passes.n8ao}
+        aoRadius={1.6}
+        intensity={2.2}
+        distanceFalloff={1}
+        quality="medium"
+        halfRes
+      />
+      {post < POST_NO_BLOOM && passes.bloom ? (
         <Bloom intensity={0.9} luminanceThreshold={BLOOM_THRESHOLD} luminanceSmoothing={0.25} mipmapBlur />
       ) : (
         <></>
       )}
-      <ChromaticAberration ref={chroma} offset={offset} radialModulation={false} modulationOffset={0} />
-      <Vignette offset={0.3} darkness={0.55} />
-      <Noise premultiply blendFunction={BlendFunction.SOFT_LIGHT} opacity={0.08} />
-      <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-      <SMAA />
+      {passes.chroma ? (
+        <ChromaticAberration ref={chroma} offset={offset} radialModulation={false} modulationOffset={0} />
+      ) : (
+        <></>
+      )}
+      {passes.vignette ? <Vignette offset={0.3} darkness={0.55} /> : <></>}
+      {passes.noise ? <Noise premultiply blendFunction={BlendFunction.SOFT_LIGHT} opacity={0.08} /> : <></>}
+      {passes.tone ? <ToneMapping mode={ToneMappingMode.ACES_FILMIC} /> : <></>}
+      {passes.smaa ? <SMAA /> : <></>}
     </EffectComposer>
   );
 }
