@@ -170,6 +170,31 @@ describe('GpuTimer, ring and names', () => {
     expect(timer.nameIndex('scene')).toBe(scene);
   });
 
+  it('names: a released index is not reused while its queries are still in the ring', () => {
+    const { gl } = fakeGl();
+    const timer = createGpuTimer(gl)!;
+    const old = timer.nameIndex('old');
+    timer.newFrame();
+    timer.begin(old);
+    timer.end();
+    gl.hold.add(0);
+    timer.newFrame();
+    timer.releaseName(old);
+    const fresh = timer.nameIndex('fresh');
+    expect(fresh).not.toBe(old);
+    timer.begin(fresh);
+    timer.end();
+    gl.hold.delete(0);
+    timer.newFrame();
+    timer.poll();
+    const seg = timer.take()!.segments;
+    expect(seg.find((g) => g.name === 'fresh')?.ms).toBeCloseTo(0.5);
+    expect(seg.find((g) => g.name === 'old')).toBeUndefined();
+    // Drained: the index is free again.
+    timer.releaseName(fresh);
+    expect(timer.nameIndex('later')).toBe(old);
+  });
+
   it('names: past the limit a new name goes to "overflow", not to another name', () => {
     const timer = createGpuTimer(fakeGl().gl)!;
     const idx: number[] = [];

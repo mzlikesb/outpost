@@ -36,6 +36,8 @@ export class GpuTimer {
   /** Segment names by index; null is a free index. The last index is the overflow segment. */
   private readonly names: (string | null)[] = [];
   private readonly pinned = new Uint8Array(MAX_NAMES);
+  /** Queries in the ring per name index: a released index is not reused until this is 0. */
+  private readonly inflight = new Int32Array(MAX_NAMES);
   private readonly queries: unknown[] = [];
   private readonly slotName = new Int8Array(SLOTS);
   private readonly slotFrame = new Int32Array(SLOTS);
@@ -90,16 +92,24 @@ export class GpuTimer {
       if (pin) this.pinned[i] = 1;
       return i;
     }
-    const free = this.names.indexOf(null);
+    let free = -1;
+    for (let k = 0; k < MAX_NAMES - 1; k++) {
+      if (this.names[k] === null && this.inflight[k] === 0) {
+        free = k;
+        break;
+      }
+    }
     if (free < 0) return MAX_NAMES - 1;
     this.names[free] = name;
+    this.sums[free] = 0;
+    this.acc[free] = 0;
     this.pinned[free] = pin ? 1 : 0;
     return free;
   }
 
   /**
-   * Frees an index no pass uses any more (a rebuilt composer). Its collected time is cleared; a
-   * query still in flight for it may land on the next name given that index, for a few frames.
+   * Frees an index no pass uses any more (a rebuilt composer). It is handed out again only once no
+   * query for it is left in the ring, so a late result never lands on another name.
    */
   releaseName(idx: number): void {
     if (idx < 0 || idx >= MAX_NAMES || this.pinned[idx] === 1) return;
@@ -135,6 +145,7 @@ export class GpuTimer {
     this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, this.queries[slot]);
     this.pending[slot] = 1;
     this.slotName[slot] = name;
+    this.inflight[name] = (this.inflight[name] ?? 0) + 1;
     this.slotFrame[slot] = this.frame;
     const k = this.frame & 255;
     if (this.startedFrame[k] !== this.frame) {
@@ -182,6 +193,8 @@ export class GpuTimer {
       }
       this.accCount += 1;
       this.pending[slot] = 0;
+      const nm = this.slotName[slot] ?? 0;
+      this.inflight[nm] = (this.inflight[nm] ?? 1) - 1;
       this.tail = (slot + 1) % SLOTS;
       this.count -= 1;
       this.commitIfComplete();
