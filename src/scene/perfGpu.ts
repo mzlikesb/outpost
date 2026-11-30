@@ -33,8 +33,8 @@ export function takeCpuMs(): number | null {
  * and the shadow map pass as "shadow" (it pauses the scene segment it runs inside). Returns the undo.
  */
 export function instrumentRenderer(gl: WebGLRenderer, timer: GpuTimer | null): () => void {
-  const scene = timer?.nameIndex('scene') ?? 0;
-  const shadow = timer?.nameIndex('shadow') ?? 0;
+  const scene = timer?.nameIndex('scene', true) ?? 0;
+  const shadow = timer?.nameIndex('shadow', true) ?? 0;
   const origRender = gl.render;
   gl.render = (s: Scene, c: Camera) => {
     if (!timer || timer.depth > 0) {

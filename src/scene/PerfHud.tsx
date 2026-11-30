@@ -67,6 +67,10 @@ export function PerfHud() {
   const [open, setOpen] = useState(() => getTier() !== 'mobile');
   const [copied, setCopied] = useState<'' | 'ok' | 'fail'>('');
   const gl = useThree((s) => s.gl);
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
   const tools = usePerfTools();
 
   // The GPU timer and the renderer's segments (scene, shadow map); the composer's passes are
@@ -91,57 +95,65 @@ export function PerfHud() {
     t.poll();
   }, -1000);
 
-  useFrame(({ gl: renderer }, delta) => {
+  // Per frame: two numbers, nothing else. The reading, formatting and DOM write run on a timer below.
+  useFrame((_, delta) => {
     frames.current += 1;
     elapsed.current += delta;
-    if (elapsed.current < INTERVAL) return;
-    const node = el.current;
-    if (node) {
-      // Under the composer the scene's own draws (read right after the render pass, R6) and the
-      // post-processing passes' are apart; the budget (100) is for the scene.
-      const post = POST_INFO.on ? POST_INFO.total - POST_INFO.scene : 0;
-      const scene = POST_INFO.on ? POST_INFO.scene : renderer.info.render.calls;
-      const tris = POST_INFO.on ? POST_INFO.sceneTriangles : renderer.info.render.triangles;
-      const draws = POST_INFO.on ? `${scene} draws\n+${post} post\n${tris} tris` : `${scene} draws\n${tris} tris`;
-      const programs = renderer.info.programs?.length ?? 0;
-      const q = useQuality.getState();
-      const t = usePerfTools.getState();
-      const fps = Math.round(frames.current / elapsed.current);
-      const frameMs = (elapsed.current / frames.current) * 1000;
-      const dpr = effectiveDpr(t.ladderOff, t.dprOverride, q.dpr);
-      const timer = PERF_GPU.timer;
-      const gpu = timer?.take() ?? null;
-      const cpuMs = takeCpuMs();
-      const lines = [
-        `${fps} fps  interval ${frameMs.toFixed(1)} ms  CPU ${cpuMs === null ? '-' : cpuMs.toFixed(1)} ms`,
-        ...describeGpu(gpu, timer !== null),
-        draws,
-        `${programs} programs`,
-        `stage ${q.stage} ${q.tier}  post ${postName(q.post)}  dpr ${dpr}`,
-        ...describeLadder(PERF_LADDER.state, performance.now()),
-        'decisions:',
-        ...t.decisions.map((d) => ` ${(d.t / 1000).toFixed(0)}s ${d.text}`),
-      ];
-      node.textContent = open ? lines.join('\n') : lines.slice(0, 2).join('\n');
-      // Keep the last reading when the GPU had none this time (a few frames late, then fresh).
-      const last = PERF_SNAPSHOT.current;
-      PERF_SNAPSHOT.current = {
-        screen: { w: window.innerWidth, h: window.innerHeight },
-        deviceDpr: window.devicePixelRatio,
-        dpr,
-        fps,
-        frameMs,
-        cpuMs,
-        gpu: gpu ?? last?.gpu ?? null,
-        gpuSupported: timer !== null,
-        draws: { scene, post, tris },
-        programs,
-        quality: { stage: q.stage, tier: q.tier, post: q.post },
-      };
-    }
-    frames.current = 0;
-    elapsed.current = 0;
   });
+
+  useEffect(() => {
+    const refresh = () => {
+      if (frames.current === 0) return;
+      const node = el.current;
+      if (node) {
+        // Under the composer the scene's own draws (read right after the render pass, R6) and the
+        // post-processing passes' are apart; the budget (100) is for the scene.
+        const post = POST_INFO.on ? POST_INFO.total - POST_INFO.scene : 0;
+        const scene = POST_INFO.on ? POST_INFO.scene : gl.info.render.calls;
+        const tris = POST_INFO.on ? POST_INFO.sceneTriangles : gl.info.render.triangles;
+        const draws = POST_INFO.on ? `${scene} draws\n+${post} post\n${tris} tris` : `${scene} draws\n${tris} tris`;
+        const programs = gl.info.programs?.length ?? 0;
+        const q = useQuality.getState();
+        const t = usePerfTools.getState();
+        const fps = Math.round(frames.current / elapsed.current);
+        const frameMs = (elapsed.current / frames.current) * 1000;
+        const dpr = effectiveDpr(t.ladderOff, t.dprOverride, q.dpr);
+        const timer = PERF_GPU.timer;
+        const gpu = timer?.take() ?? null;
+        const cpuMs = takeCpuMs();
+        const lines = [
+          `${fps} fps  interval ${frameMs.toFixed(1)} ms  CPU ${cpuMs === null ? '-' : cpuMs.toFixed(1)} ms`,
+          ...describeGpu(gpu, timer !== null),
+          draws,
+          `${programs} programs`,
+          `stage ${q.stage} ${q.tier}  post ${postName(q.post)}  dpr ${dpr}`,
+          ...describeLadder(PERF_LADDER.state, performance.now()),
+          'decisions:',
+          ...t.decisions.map((d) => ` ${(d.t / 1000).toFixed(0)}s ${d.text}`),
+        ];
+        node.textContent = openRef.current ? lines.join('\n') : lines.slice(0, 2).join('\n');
+        // Keep the last reading when the GPU had none this time (a few frames late, then fresh).
+        const last = PERF_SNAPSHOT.current;
+        PERF_SNAPSHOT.current = {
+          screen: { w: window.innerWidth, h: window.innerHeight },
+          deviceDpr: window.devicePixelRatio,
+          dpr,
+          fps,
+          frameMs,
+          cpuMs,
+          gpu: gpu ?? last?.gpu ?? null,
+          gpuSupported: timer !== null,
+          draws: { scene, post, tris },
+          programs,
+          quality: { stage: q.stage, tier: q.tier, post: q.post },
+        };
+      }
+      frames.current = 0;
+      elapsed.current = 0;
+    };
+    const id = window.setInterval(refresh, INTERVAL * 1000);
+    return () => window.clearInterval(id);
+  }, [gl]);
 
   const copy = () => {
     const snap = PERF_SNAPSHOT.current;

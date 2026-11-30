@@ -136,3 +136,53 @@ describe('GpuTimer', () => {
     expect(timer.take()).toBeNull();
   });
 });
+
+describe('GpuTimer, ring and names', () => {
+  it('a frame that lost a segment to a full ring is not counted', () => {
+    const { gl } = fakeGl();
+    const timer = createGpuTimer(gl)!;
+    const a = timer.nameIndex('a');
+    // Nothing is read for 10 frames of 10 segments: the 96-slot ring fills in frame 10.
+    for (let f = 0; f < 10; f++) {
+      timer.newFrame();
+      for (let i = 0; i < 10; i++) {
+        timer.begin(a);
+        timer.end();
+      }
+    }
+    timer.newFrame();
+    timer.poll();
+    const r = timer.take()!;
+    // Frames 1-9 are whole (10 x 1 ms); frame 10 lost segments and must not drag the mean down.
+    expect(r.frameMs).toBeCloseTo(10);
+  });
+
+  it('names: many pass rebuilds reuse released indices instead of colliding', () => {
+    const timer = createGpuTimer(fakeGl().gl)!;
+    const scene = timer.nameIndex('scene', true);
+    for (let round = 0; round < 40; round++) {
+      const idx = timer.nameIndex(`fx ${round}`);
+      expect(idx).not.toBe(scene);
+      timer.releaseName(idx);
+    }
+    expect(timer.nameIndex('scene', true)).toBe(scene);
+    timer.releaseName(scene);
+    expect(timer.nameIndex('scene')).toBe(scene);
+  });
+
+  it('names: past the limit a new name goes to "overflow", not to another name', () => {
+    const timer = createGpuTimer(fakeGl().gl)!;
+    const idx: number[] = [];
+    for (let i = 0; i < 20; i++) idx.push(timer.nameIndex(`n${i}`));
+    expect(new Set(idx.slice(0, 15)).size).toBe(15);
+    const over = idx[19]!;
+    timer.newFrame();
+    timer.begin(over);
+    timer.end();
+    timer.newFrame();
+    timer.poll();
+    const seg = timer.take()!.segments;
+    expect(seg.find((g) => g.name === 'overflow')?.ms).toBe(1);
+    expect(seg.find((g) => g.name === 'n19')).toBeUndefined();
+  });
+});

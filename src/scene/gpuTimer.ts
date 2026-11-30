@@ -30,9 +30,12 @@ export interface GpuReading {
 const SLOTS = 96;
 const MAX_NAMES = 16;
 const MAX_DEPTH = 8;
+const OVERFLOW = 'overflow';
 
 export class GpuTimer {
-  private readonly names: string[] = [];
+  /** Segment names by index; null is a free index. The last index is the overflow segment. */
+  private readonly names: (string | null)[] = [];
+  private readonly pinned = new Uint8Array(MAX_NAMES);
   private readonly queries: unknown[] = [];
   private readonly slotName = new Int8Array(SLOTS);
   private readonly slotFrame = new Int32Array(SLOTS);
@@ -47,6 +50,8 @@ export class GpuTimer {
   /** Per frame (ring by frame id): how many queries were started, and the id it is for. */
   private readonly startedFrame = new Int32Array(256).fill(-1);
   private readonly startedCount = new Int32Array(256);
+  /** The frame id (per ring cell) that lost a segment because the ring was full: not counted. */
+  private readonly badFrame = new Int32Array(256).fill(-1);
   /** The frame being collected: partial sums stay here until every query of it is read. */
   private accFrame = -1;
   private accCount = 0;
@@ -64,6 +69,9 @@ export class GpuTimer {
     this.gl = gl;
     this.ext = ext;
     for (let i = 0; i < SLOTS; i++) this.queries.push(gl.createQuery());
+    for (let i = 0; i < MAX_NAMES - 1; i++) this.names.push(null);
+    this.names.push(OVERFLOW);
+    this.pinned[MAX_NAMES - 1] = 1;
   }
 
   /** How many segments are open now (0 outside any). */
@@ -71,13 +79,32 @@ export class GpuTimer {
     return this.open;
   }
 
-  /** Index for a segment name (made once; call it outside the frame loop). */
-  nameIndex(name: string): number {
+  /**
+   * Index for a segment name. Registers a new one, so call it when passes are (re)built, not per
+   * frame. `pin`: never released (the renderer's own segments). With every index taken the name
+   * goes to the "overflow" segment instead of borrowing another name's index.
+   */
+  nameIndex(name: string, pin = false): number {
     const i = this.names.indexOf(name);
-    if (i >= 0) return i;
-    if (this.names.length >= MAX_NAMES) return MAX_NAMES - 1;
-    this.names.push(name);
-    return this.names.length - 1;
+    if (i >= 0) {
+      if (pin) this.pinned[i] = 1;
+      return i;
+    }
+    const free = this.names.indexOf(null);
+    if (free < 0) return MAX_NAMES - 1;
+    this.names[free] = name;
+    this.pinned[free] = pin ? 1 : 0;
+    return free;
+  }
+
+  /**
+   * Frees an index no pass uses any more (a rebuilt composer). Its collected time is cleared; a
+   * query still in flight for it may land on the next name given that index, for a few frames.
+   */
+  releaseName(idx: number): void {
+    if (idx < 0 || idx >= MAX_NAMES || this.pinned[idx] === 1) return;
+    this.names[idx] = null;
+    this.sums[idx] = 0;
   }
 
   newFrame(): void {
@@ -101,7 +128,10 @@ export class GpuTimer {
   private startQuery(name: number): void {
     const slot = this.head;
     // The ring is full (results are late): this stretch goes unmeasured.
-    if (this.pending[slot] === 1) return;
+    if (this.pending[slot] === 1) {
+      this.badFrame[this.frame & 255] = this.frame;
+      return;
+    }
     this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, this.queries[slot]);
     this.pending[slot] = 1;
     this.slotName[slot] = name;
@@ -163,7 +193,7 @@ export class GpuTimer {
     this.accFrame = frame;
     this.accCount = 0;
     this.accTotal = 0;
-    this.accBad = false;
+    this.accBad = this.badFrame[frame & 255] === frame;
     this.acc.fill(0);
   }
 
@@ -172,7 +202,7 @@ export class GpuTimer {
     if (this.accFrame < 0 || this.accFrame >= this.frame) return;
     const k = this.accFrame & 255;
     if (this.startedFrame[k] !== this.accFrame || this.accCount < (this.startedCount[k] ?? 0)) return;
-    if (!this.accBad) {
+    if (!this.accBad && this.badFrame[k] !== this.accFrame) {
       for (let i = 0; i < MAX_NAMES; i++) this.sums[i] = (this.sums[i] ?? 0) + (this.acc[i] ?? 0);
       this.total += this.accTotal;
       this.frames += 1;
@@ -184,7 +214,9 @@ export class GpuTimer {
   take(): GpuReading | null {
     if (this.frames === 0) return null;
     const frames = this.frames;
-    const segments = this.names.map((name, i) => ({ name, ms: (this.sums[i] ?? 0) / frames }));
+    const segments = this.names.flatMap((name, i) =>
+      name === null || (i === MAX_NAMES - 1 && !this.sums[i]) ? [] : [{ name, ms: (this.sums[i] ?? 0) / frames }],
+    );
     const reading = { frameMs: this.total / frames, segments };
     this.sums.fill(0);
     this.total = 0;
