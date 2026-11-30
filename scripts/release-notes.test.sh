@@ -51,9 +51,9 @@ cat >"$tmp/bin/gh" <<'EOF'
 # gh pr view <N> --json title,labels ...: prints {"title","labels"} for known PRs.
 [ "$1 $2" = "pr view" ] || exit 1
 case "$3" in
-  140) echo '{"title":"feat: lights","labels":[{"name":"size:small"},{"name":"stage:code-review"}]}' ;;
-  141) echo '{"title":"chore: hook | pipe","labels":[{"name":"size:large"}]}' ;;
-  142) echo '{"title":"fix: lint config","labels":[{"name":"size:small"}]}' ;;
+  140) echo '{"title":"feat: lights","body":"- 등급: small\n- 관련 이슈: Closes #121, Refs #99\n\nCloses #500 in prose is not the line","labels":[{"name":"size:small"},{"name":"stage:code-review"}]}' ;;
+  141) echo '{"title":"chore: hook | pipe","body":"- 관련 이슈: Fixes #130, closes #121","labels":[{"name":"size:large"}]}' ;;
+  142) echo '{"title":"fix: lint config","body":"- 관련 이슈: 없음","labels":[{"name":"size:small"}]}' ;;
   *) echo 'no pull requests found' >&2; exit 1 ;;
 esac
 EOF
@@ -66,7 +66,10 @@ out=$(run --milestone "M5 출시" 2>&1); code=$?
 # Template lines that pr-check reads, with the release grade instead of size.
 has "merge commit warning first" "merge commit" "$(grep -m1 -v '^$' <<<"$out")"
 has "release grade line" "- 등급: 릴리스" "$out"
-has "issue line accepted by pr-check" "- 관련 이슈: 없음" "$out"
+# Issues the included PRs close, so the release merge into main (default branch) closes them.
+has "closing issues collected, deduped, Refs left out" "- 관련 이슈: Closes #121, Closes #130" "$out"
+lacks "Refs is not closed" "Closes #99" "$out"
+lacks "only the 관련 이슈 line counts" "#500" "$out"
 has "milestone line" "- 마일스톤: M5 출시" "$out"
 has "plan link line" "- 플랜 링크: 없음" "$out"
 has "review table" "| 코드 리뷰 | Codex |" "$out"
@@ -102,6 +105,7 @@ out=$(run 2>&1); code=$?
 [ "$code" = 0 ] && ok "gh failure still exits 0" || bad "gh failure exit $code"
 has "unknown grade, subject as title" "| #140 | feat: lights | ? |" "$out"
 has "missing milestone left blank" "- 마일스톤: " "$out"
+has "no PR bodies: issue line 없음" "- 관련 이슈: 없음" "$out"
 
 # A given head commit (the snapshot being cut) instead of origin/dev.
 mid=$(g rev-parse HEAD~2)

@@ -263,7 +263,7 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
     --label release --milestone "<마일스톤>" --body-file <scratchpad>/release-body.md
   ```
 
-- **본문**: `scripts/release-notes.sh`가 초안을 만든다. 맨 위 "merge commit으로 머지", 포함된 PR(번호·제목·등급·하네스 여부), 하네스 파일 목록, 릴리스 PR Preview(`pr-N`, 이 릴리스와 같은 코드)와 staging 주소(`dev` 최신), 템플릿 필수 줄(`- 등급: 릴리스`, `- 관련 이슈: 없음` 허용). 라벨은 `release` 하나(`size:*`·`stage:*` 없음), 마일스톤 필수(`pr-check`가 강제)
+- **본문**: `scripts/release-notes.sh`가 초안을 만든다. 맨 위 "merge commit으로 머지", 포함된 PR(번호·제목·등급·하네스 여부), 하네스 파일 목록, 릴리스 PR Preview(`pr-N`, 이 릴리스와 같은 코드)와 staging 주소(`dev` 최신), 템플릿 필수 줄(`- 등급: 릴리스`, `- 관련 이슈:`). `- 관련 이슈:`에는 포함된 PR들의 `- 관련 이슈:` 줄에 있던 `Closes`·`Fixes #N`을 모아 `Closes #a, Closes #b`로 적는다(없으면 `없음`). 작업 PR의 Closes는 `dev`(기본 브랜치 아님) 머지로는 이슈를 닫지 않으므로, 릴리스가 `main`에 머지될 때 닫힌다. 라벨은 `release` 하나(`size:*`·`stage:*` 없음), 마일스톤 필수(`pr-check`가 강제)
 - **리뷰**: 릴리스 head로 `@codex review`를 요청한다(`codex-reviewed`). Codex가 끝나면 "Approve·머지 가능" 코멘트를 단다
 - **머지**: 사용자가 릴리스 PR Preview를 폰·PC로 확인하고 Approve한 뒤 **"Create a merge commit"**으로 머지한다. auto-merge는 예약하지 않는다(`pr-check`가 거절). 머지되면 production에 배포되고 릴리스 브랜치는 지운다. 그 뒤 메인 체크아웃을 `git pull --ff-only`한다
 - **릴리스를 고쳐야 하면**: `release/*`에 직접 커밋하지 않는다(`pr-check`의 "head가 `dev`의 조상" 규칙에 걸린다). 수정은 `dev`로 넣고, 새 `release/*`를 다시 잘라 새 릴리스 PR을 연다. 기존 릴리스 PR은 닫는다(tasks 010 R1c)

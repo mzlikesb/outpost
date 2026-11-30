@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Drafts the body of a dev → main release PR (plan 010 E) on stdout: the PRs in the release
 # (from the "(#N)" of each squash commit on dev's first-parent line), their grade (size:*
-# label), whether each touched a protected path (.github/CODEOWNERS at the release head), the
+# label), the issues their "- 관련 이슈:" lines close (Closes/Fixes/Resolves #N, gathered as
+# "Closes #a, Closes #b" so the merge into main closes them), whether each touched a protected path (.github/CODEOWNERS at the release head), the
 # template lines pr-check reads, and where to look (release PR Preview, staging).
 # Read-only: git and `gh pr view`. Run it in a checkout that has fetched origin.
 # Usage: release-notes.sh [--base <ref>] [--head <ref>] [--milestone <name>]
@@ -62,7 +63,7 @@ any_protected() { # reads paths on stdin, prints the protected ones
 }
 cell() { sed 's/|/\\|/g' <<<"$1"; }
 
-rows="" loose="" n_pr=0 n_small=0 n_large=0
+rows="" loose="" closes="" n_pr=0 n_small=0 n_large=0
 while IFS=$'\t' read -r sha subject; do
   num=$(sed -nE 's/.*\(#([0-9]+)\)$/\1/p; s/^Merge pull request #([0-9]+) .*/\1/p' <<<"$subject" | head -1)
   if [ -z "$num" ]; then
@@ -71,9 +72,12 @@ while IFS=$'\t' read -r sha subject; do
   fi
   title=$(sed -E 's/[[:space:]]*\(#[0-9]+\)$//' <<<"$subject")
   grade="?"
-  if info=$(gh pr view "$num" --json title,labels 2>/dev/null); then
+  if info=$(gh pr view "$num" --json title,labels,body 2>/dev/null); then
     t=$(jq -r '.title // empty' <<<"$info" 2>/dev/null || true)
     [ -n "$t" ] && title=$t
+    closes+=$(jq -r '.body // ""' <<<"$info" 2>/dev/null | tr -d '\r' | grep -m1 -E '^- 관련 이슈:' |
+      grep -oiE '(close[sd]?|fix(es|ed)?|resolve[sd]?) #[0-9]+' | grep -oE '[0-9]+' || true)
+    closes+=$'\n'
     grade=$(jq -r '[.labels[].name | select(startswith("size:")) | ltrimstr("size:")] | first // "?"' <<<"$info" 2>/dev/null || echo "?")
   fi
   harness=없음
@@ -83,13 +87,14 @@ while IFS=$'\t' read -r sha subject; do
   case "$grade" in small) n_small=$((n_small + 1)) ;; large) n_large=$((n_large + 1)) ;; esac
 done <<<"$commits"
 
+issue_line=$(grep -E '^[0-9]+$' <<<"$closes" | awk '!seen[$0]++ {printf "%sCloses #%s", (n++ ? ", " : ""), $0}')
 harness_files=$(git diff --name-only "$base...$head_sha" | any_protected)
 
 cat <<EOF
 > **merge commit으로 머지한다**("Create a merge commit"). squash하지 않는다. squash하면 \`main\`과 \`dev\`의 기록이 갈라져 다음 릴리스에 이미 나간 변경이 다시 보인다. 실수로 squash했으면 \`main → dev\` 복구 PR을 연다(AGENTS.md 릴리스 절).
 
 - 등급: 릴리스 (\`release\` 라벨이 \`size:*\`·\`stage:*\`를 대신한다)
-- 관련 이슈: 없음
+- 관련 이슈: ${issue_line:-없음}
 - 마일스톤: $milestone
 - 플랜 링크: 없음
 
