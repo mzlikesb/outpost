@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Trigger facts plan 010 relies on, read from the workflow files (grep, no YAML parser):
 # PR triggers have no branch filter (so PRs into dev and release/* run every check), ci also
-# runs on dev pushes, and the preview cleanup only ever deletes pr-<N>.
+# runs on dev pushes, the preview cleanup only ever deletes pr-<N>, dev pushes go to the fixed
+# staging Preview and main pushes to production.
 set -uo pipefail
 cd "$(dirname "$0")/../.github/workflows"
 fail=0
@@ -32,10 +33,33 @@ done
 if grep -qF "context=\"\$(jq -r '.context // \"codex-reviewed\"' <<<\"\$verdict\")\"" codex-gate.yml && ! grep -qE 'context=codex-reviewed( |$)' codex-gate.yml
 then ok "codex-gate posts the verdict's context (codex-reviewed-dev for base dev)"; else bad "codex-gate does not post the verdict's context"; fi
 if pr_block ci.yml push | grep -qE 'branches: \[main, dev\]'; then ok "ci runs on main and dev pushes"; else bad "ci push branches are not [main, dev]"; fi
-if pr_block deploy.yml push | grep -qE 'branches: \[main\]'; then ok "production deploys only on main pushes"; else bad "deploy push branches changed"; fi
+if pr_block deploy.yml push | grep -qE 'branches: \[main, dev\]'; then ok "deploy runs on main and dev pushes"; else bad "deploy push branches are not [main, dev]"; fi
+job() { awk -v j="  $1:" '$0 == j {f=1; next} f && /^  [^ ]/{exit} f' deploy.yml; }
+job_if() { job "$1" | grep -m1 -E '^    if:' | sed -E 's/^    if:[[:space:]]*//'; }
+# production: main pushes only. staging: dev pushes only, into the fixed Preview "dev" (plan 010 D).
+if [ "$(job_if production)" = "github.event_name == 'push' && github.ref == 'refs/heads/main'" ]
+then ok "production deploys only on main pushes"; else bad "production if: $(job_if production)"; fi
+if [ "$(job_if staging)" = "github.event_name == 'push' && github.ref == 'refs/heads/dev'" ]
+then ok "staging deploys only on dev pushes"; else bad "staging if: $(job_if staging)"; fi
+staging=$(job staging)
+if grep -qE '^\s+PREVIEW_NAME: dev$' <<<"$staging" && grep -q 'wrangler preview --name "$PREVIEW_NAME"' <<<"$staging" &&
+  ! grep -qE 'wrangler (deploy|versions)' <<<"$staging"
+then ok "staging uploads the Preview named dev (same as PR Previews, never production)"; else bad "staging is not wrangler preview --name dev"; fi
+# Cloudflare secrets reach only steps that run wrangler (AGENTS.md 배포·롤백).
+leaks=$(awk '
+  /^  [a-z][a-z-]*:$/ {jobname=$1}
+  /^      - / {if (step ~ /CLOUDFLARE_/ && step !~ /wrangler/) print jobname " " substr(step, 1, 60); step=""}
+  {step = step $0 "\n"}
+  END {if (step ~ /CLOUDFLARE_/ && step !~ /wrangler/) print jobname " " substr(step, 1, 60)}' deploy.yml)
+if [ -z "$leaks" ] && grep -q CLOUDFLARE_API_TOKEN <<<"$staging"
+then ok "Cloudflare token only in wrangler steps (staging included)"; else bad "Cloudflare token outside a wrangler step: $leaks"; fi
 cleanup=$(awk '/^  cleanup:/{f=1; next} f && /^  [^ ]/{exit} f' deploy.yml)
 names=$(grep -E '^\s+PREVIEW_NAME:' <<<"$cleanup" | sed -E 's/^[[:space:]]+//' | sort -u)
 if [ "$names" = 'PREVIEW_NAME: pr-${{ github.event.pull_request.number }}' ] && grep -q 'preview delete --name "$PREVIEW_NAME"' <<<"$cleanup"
 then ok "preview cleanup only deletes pr-<N> (never dev)"; else bad "cleanup PREVIEW_NAME: $names"; fi
 if grep -q 'DEV_FLOW: ${{ vars.DEV_FLOW }}' pr-check.yml; then ok "pr-check reads vars.DEV_FLOW"; else bad "pr-check does not read vars.DEV_FLOW"; fi
+# No bootstrap fallback: without the default branch's judge, pr-check fails (fail closed).
+if ! grep -qF 'github.event.pull_request.head.sha' pr-check.yml && [ "$(grep -c 'uses: actions/checkout' pr-check.yml)" = 1 ] &&
+  awk "/hashFiles\('judge\/scripts\/pr-check.sh'\) == ''/{f=1} f && /exit 1/{print; exit}" pr-check.yml | grep -q 'exit 1'
+then ok "pr-check fails when the default branch has no judge (no PR-copy fallback)"; else bad "pr-check still falls back to the PR's judge"; fi
 exit "$fail"

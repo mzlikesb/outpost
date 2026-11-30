@@ -20,10 +20,10 @@ git -C "$repo" add docs && git -C "$repo" -c user.email=t@t -c user.name=t commi
 
 stub="$tmp/bin"
 mkdir -p "$stub"
-stub_gh() { # stub_gh <labels-json-array>
+stub_gh() { # stub_gh <labels-json-array> [base branch, default main]
   cat >"$stub/gh" <<EOF
 #!/usr/bin/env bash
-[ "\$1 \$2" = "pr view" ] && echo '{"number":99,"state":"OPEN","labels":$(jq -c 'map({name:.})' <<<"$1")}' && exit 0
+[ "\$1 \$2" = "pr view" ] && echo '{"number":99,"state":"OPEN","baseRefName":"${2:-main}","labels":$(jq -c 'map({name:.})' <<<"$1")}' && exit 0
 exit 1
 EOF
   chmod +x "$stub/gh"
@@ -59,5 +59,31 @@ stub_gh '["size:large","stage:plan-review"]'
 mkdir -p "$repo/.git/neon"
 git -C "$repo" rev-parse HEAD >"$repo/.git/neon/feat_x"
 expect "$repo" "already reviewed" "git push -q"
+
+# The diff starts at the PR's base, not main (plan 010 G): dev already holds plan 004, the
+# branch off dev changes only its tasks file, so a PR into dev has nothing for neon.
+rm -f "$repo/.git/neon/feat_x"
+git -C "$repo" switch -q main
+git -C "$repo" switch -q -c devline
+mkdir -p "$repo/docs/plans"
+echo "# plan" >"$repo/docs/plans/004-y.md"
+git -C "$repo" add docs && git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m dev-plan
+git -C "$repo" update-ref refs/remotes/origin/dev HEAD
+git -C "$repo" switch -q -c feat/y
+echo "# tasks" >"$repo/docs/plans/004-y-tasks.md"
+git -C "$repo" add docs && git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m tasks
+stub_gh '["size:large","stage:plan-review"]' dev
+expect "$repo" "no plan change" "git push -q"
+# The same branch judged against main would see plan 004 (proves the base matters).
+stub_gh '["size:large","stage:plan-review"]' main
+expect "$repo" "would review PR #99 with docs/plans/004-y.md" "git push -q"
+# A PR into dev that changes its plan is reviewed.
+echo "more" >>"$repo/docs/plans/004-y.md"
+git -C "$repo" -c user.email=t@t -c user.name=t commit -qam plan-edit
+stub_gh '["size:large","stage:plan-review"]' dev
+expect "$repo" "would review PR #99 with docs/plans/004-y.md" "git push -q"
+# Pushes from the dev branch itself are never reviewed.
+git -C "$repo" switch -q -c dev
+expect "$repo" "" "git push -q"
 
 exit $fail

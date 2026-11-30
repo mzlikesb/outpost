@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Compares the real branch protection of main and dev and the repo merge settings with what
 # AGENTS.md "승인과 머지" claims. Prints the differences and exits 1 on any mismatch.
-# Also prints the repo variable DEV_FLOW (information, not compared: off is a valid state).
+# Every required check must come from GitHub Actions (app_id 15368, #130): a status any
+# write-access account posts by hand does not count. Also prints the repo variable DEV_FLOW (information, not compared: off is a valid state).
 # Exit 2 when a protection read is forbidden (agent-account token).
 # Usage: check-protection.sh               (reads GitHub with gh)
 #        check-protection.sh <main-protection.json> <repo.json> <dev-protection.json> [DEV_FLOW]
@@ -51,6 +52,15 @@ else
   rm -f "$verr"
 fi
 
+ACTIONS_APP=15368
+MAIN_CHECKS=actionlint,ci,codex-reviewed,pr-check
+DEV_CHECKS=actionlint,ci,codex-reviewed-dev,pr-check
+# jq: "required_check_apps=<context>@<app_id|any>,..." from checks[] (empty when it is absent)
+apps_jq='"required_check_apps=" + ([(.required_status_checks.checks // [])[] | "\(.context)@\(if (.app_id // -1) == -1 then "any" else .app_id end)"] | sort | join(","))'
+want_apps() { # want_apps <ctx,...>: the expected required_check_apps value
+  tr ',' '\n' <<<"$1" | LC_ALL=C sort | sed "s/\$/@$ACTIONS_APP/" | paste -sd, -
+}
+
 # compare <label> <expected lines> <actual lines>
 compare() {
   local key want got line
@@ -74,6 +84,7 @@ unprotected() { # unprotected <label> <json>: reports and returns 0 when there i
 if ! unprotected main "$main_prot"; then
   actual=$(jq -r --argjson repo "$repo" '
     "required_checks=" + ((.required_status_checks.contexts // []) | sort | join(",")),
+    '"$apps_jq"',
     "strict=" + ((.required_status_checks.strict // false) | tostring),
     "approvals=" + ((.required_pull_request_reviews.required_approving_review_count // 0) | tostring),
     "dismiss_stale_reviews=" + ((.required_pull_request_reviews.dismiss_stale_reviews // false) | tostring),
@@ -83,7 +94,8 @@ if ! unprotected main "$main_prot"; then
     "allow_merge_commit=" + (($repo.allow_merge_commit // false) | tostring),
     "allow_rebase_merge=" + (($repo.allow_rebase_merge // false) | tostring)
   ' <<<"$main_prot") || { echo "main protection JSON을 읽지 못했다" >&2; exit 2; }
-  compare main 'required_checks=actionlint,ci,codex-reviewed,pr-check
+  compare main "required_checks=$MAIN_CHECKS
+required_check_apps=$(want_apps "$MAIN_CHECKS")
 strict=false
 approvals=1
 dismiss_stale_reviews=true
@@ -91,13 +103,14 @@ require_last_push_approval=true
 enforce_admins=true
 allow_squash_merge=true
 allow_merge_commit=true
-allow_rebase_merge=false' "$actual"
+allow_rebase_merge=false" "$actual"
 fi
 
 if ! unprotected dev "$dev_prot"; then
   actual=$(jq -r '
     "pull_request_required=" + ((.required_pull_request_reviews != null) | tostring),
     "required_checks=" + ((.required_status_checks.contexts // []) | sort | join(",")),
+    '"$apps_jq"',
     "approvals=" + ((.required_pull_request_reviews.required_approving_review_count // 0) | tostring),
     "code_owner_reviews=" + ((.required_pull_request_reviews.require_code_owner_reviews // false) | tostring),
     "dismiss_stale_reviews=" + ((.required_pull_request_reviews.dismiss_stale_reviews // false) | tostring),
@@ -105,14 +118,15 @@ if ! unprotected dev "$dev_prot"; then
     "allow_force_pushes=" + ((.allow_force_pushes.enabled // false) | tostring),
     "allow_deletions=" + ((.allow_deletions.enabled // false) | tostring)
   ' <<<"$dev_prot") || { echo "dev protection JSON을 읽지 못했다" >&2; exit 2; }
-  compare dev 'pull_request_required=true
-required_checks=actionlint,ci,codex-reviewed-dev,pr-check
+  compare dev "pull_request_required=true
+required_checks=$DEV_CHECKS
+required_check_apps=$(want_apps "$DEV_CHECKS")
 approvals=0
 code_owner_reviews=true
 dismiss_stale_reviews=true
 enforce_admins=true
 allow_force_pushes=false
-allow_deletions=false' "$actual"
+allow_deletions=false" "$actual"
 fi
 
 echo "정보 DEV_FLOW=${dev_flow:-없음} (on일 때만 pr-check의 dev·릴리스 규칙이 켜진다)"

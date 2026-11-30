@@ -68,6 +68,7 @@ check "on/dev: main -> dev recovery without milestone" 1 on "$(pr dev main relea
 # DEV_FLOW on, base main: only release snapshots.
 check "on/main: release snapshot" 0 on "$(pr main release/20261201-1 release yes no "$NONE_BODY")" '[]' behind
 check "on/main: release snapshot equal to dev" 0 on "$(pr main release/20261201-1 release yes no "$NONE_BODY")" '[]' identical
+check "on/main: release closing several issues" 0 on "$(pr main release/20261201-1 release yes no $'- 관련 이슈: Closes #121, Closes #130\n- 등급: 릴리스')" '[]' behind
 check "on/main: release with Refs line" 0 on "$(pr main release/20261201-1 release yes no)" '[]' behind
 check "on/main: release not an ancestor of dev (ahead)" 1 on "$(pr main release/20261201-1 release yes no "$NONE_BODY")" '[]' ahead "dev"
 check "on/main: release diverged from dev" 1 on "$(pr main release/20261201-1 release yes no "$NONE_BODY")" '[]' diverged "dev"

@@ -40,8 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # The default branch's rules, so a PR cannot loosen its own check. Before
-      # scripts/pr-check.sh first reaches the default branch, the PR's copy is used once.
+      # The default branch's rules, so a PR cannot loosen its own check. There is no fallback
+      # to the PR's copy: if the default branch has no judge, the check fails (fail closed).
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -50,13 +50,9 @@ jobs:
           sparse-checkout-cone-mode: false
           path: judge
       - if: hashFiles('judge/scripts/pr-check.sh') == ''
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-          sparse-checkout: scripts/pr-check.sh
-          sparse-checkout-cone-mode: false
-          path: judge
+        run: |
+          echo "::error::기본 브랜치에 scripts/pr-check.sh가 없다. 판정 스크립트 없이는 통과시키지 않는다."
+          exit 1
       - name: Validate PR body, labels, milestone, auto-merge, approval
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
