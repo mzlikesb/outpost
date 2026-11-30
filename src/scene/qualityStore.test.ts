@@ -49,7 +49,8 @@ describe('module import and first use without matchMedia', () => {
 
   it('builds the store on first use, from the then-current window', () => {
     vi.stubGlobal('window', { devicePixelRatio: 2, innerWidth: 1280, innerHeight: 720 });
-    expect(useQuality.getState().dpr).toBe(2);
+    // Desktop tops out at 1.5 (011 A).
+    expect(useQuality.getState().dpr).toBe(1.5);
   });
 });
 
@@ -84,7 +85,7 @@ describe('setDeviceDpr', () => {
   it('lowers the cap when the window moves to a 1x monitor, keeping the stage', () => {
     vi.stubGlobal('window', { devicePixelRatio: 2, innerWidth: 1280, innerHeight: 720 });
     const q = useQuality.getState();
-    expect(q.dpr).toBe(2);
+    expect(q.dpr).toBe(1.5);
     q.setDeviceDpr(1);
     expect(useQuality.getState().dpr).toBe(1);
     expect(useQuality.getState().stage).toBe(0);
@@ -99,6 +100,6 @@ describe('setDeviceDpr', () => {
     expect(s.stage).toBe(2);
     expect(s.dpr).toBe(1);
     s.setStage(0);
-    expect(useQuality.getState().dpr).toBe(2);
+    expect(useQuality.getState().dpr).toBe(1.5);
   });
 });
