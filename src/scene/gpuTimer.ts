@@ -1,0 +1,162 @@
+/**
+ * GPU time per segment with `EXT_disjoint_timer_query_webgl2` (#134, `?perf` only). Segments never
+ * overlap in time (a GPU allows one TIME_ELAPSED query at a time): beginning a segment inside another
+ * pauses the outer one and resumes it with a fresh query afterwards, so the shadow map time is
+ * apart from the scene pass that contains it. Results are read a few frames late, never blocking.
+ * Nothing is allocated per frame: queries and bookkeeping are made once.
+ */
+export interface TimerGl {
+  QUERY_RESULT: number;
+  QUERY_RESULT_AVAILABLE: number;
+  getExtension(name: string): unknown;
+  createQuery(): unknown;
+  beginQuery(target: number, query: unknown): void;
+  endQuery(target: number): void;
+  getQueryParameter(query: unknown, pname: number): unknown;
+  getParameter(pname: number): unknown;
+}
+
+interface TimerExt {
+  TIME_ELAPSED_EXT: number;
+  GPU_DISJOINT_EXT: number;
+}
+
+export interface GpuReading {
+  /** Mean GPU ms per frame over the frames read since the last `take`. */
+  frameMs: number;
+  segments: { name: string; ms: number }[];
+}
+
+const SLOTS = 96;
+const MAX_NAMES = 16;
+const MAX_DEPTH = 8;
+
+export class GpuTimer {
+  private readonly names: string[] = [];
+  private readonly queries: unknown[] = [];
+  private readonly slotName = new Int8Array(SLOTS);
+  private readonly slotFrame = new Int32Array(SLOTS);
+  private readonly pending = new Uint8Array(SLOTS);
+  private head = 0;
+  private tail = 0;
+  private count = 0;
+  private cur = -1;
+  private readonly stack = new Int8Array(MAX_DEPTH);
+  private open = 0;
+  private frame = 0;
+  private lastCounted = -1;
+  private readonly sums = new Float64Array(MAX_NAMES);
+  private total = 0;
+  private frames = 0;
+
+  private readonly gl: TimerGl;
+  private readonly ext: TimerExt;
+
+  constructor(gl: TimerGl, ext: TimerExt) {
+    this.gl = gl;
+    this.ext = ext;
+    for (let i = 0; i < SLOTS; i++) this.queries.push(gl.createQuery());
+  }
+
+  /** How many segments are open now (0 outside any). */
+  get depth(): number {
+    return this.open;
+  }
+
+  /** Index for a segment name (made once; call it outside the frame loop). */
+  nameIndex(name: string): number {
+    const i = this.names.indexOf(name);
+    if (i >= 0) return i;
+    if (this.names.length >= MAX_NAMES) return MAX_NAMES - 1;
+    this.names.push(name);
+    return this.names.length - 1;
+  }
+
+  newFrame(): void {
+    this.frame += 1;
+  }
+
+  begin(name: number): void {
+    if (this.open >= MAX_DEPTH) return;
+    if (this.open > 0) this.stopQuery();
+    this.stack[this.open++] = name;
+    this.startQuery(name);
+  }
+
+  end(): void {
+    if (this.open === 0) return;
+    this.stopQuery();
+    this.open -= 1;
+    if (this.open > 0) this.startQuery(this.stack[this.open - 1] ?? 0);
+  }
+
+  private startQuery(name: number): void {
+    const slot = this.head;
+    // The ring is full (results are late): this stretch goes unmeasured.
+    if (this.pending[slot] === 1) return;
+    this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, this.queries[slot]);
+    this.pending[slot] = 1;
+    this.slotName[slot] = name;
+    this.slotFrame[slot] = this.frame;
+    this.cur = slot;
+    this.head = (slot + 1) % SLOTS;
+    this.count += 1;
+  }
+
+  private stopQuery(): void {
+    if (this.cur < 0) return;
+    this.gl.endQuery(this.ext.TIME_ELAPSED_EXT);
+    this.cur = -1;
+  }
+
+  /** Collects the queries that finished, oldest first, and stops at the first that did not. */
+  poll(): void {
+    if (this.count === 0) return;
+    let checkedDisjoint = false;
+    let disjoint = false;
+    while (this.count > 0) {
+      const slot = this.tail;
+      if (slot === this.cur) break;
+      const q = this.queries[slot];
+      if (this.gl.getQueryParameter(q, this.gl.QUERY_RESULT_AVAILABLE) !== true) break;
+      if (!checkedDisjoint) {
+        checkedDisjoint = true;
+        disjoint = this.gl.getParameter(this.ext.GPU_DISJOINT_EXT) === true;
+      }
+      if (!disjoint) {
+        const ms = Number(this.gl.getQueryParameter(q, this.gl.QUERY_RESULT)) / 1e6;
+        const name = this.slotName[slot] ?? 0;
+        this.sums[name] = (this.sums[name] ?? 0) + ms;
+        this.total += ms;
+        const f = this.slotFrame[slot] ?? 0;
+        if (f !== this.lastCounted) {
+          this.lastCounted = f;
+          this.frames += 1;
+        }
+      }
+      this.pending[slot] = 0;
+      this.tail = (slot + 1) % SLOTS;
+      this.count -= 1;
+    }
+  }
+
+  /** The mean per frame since the last call, then starts over; null when no frame was read. */
+  take(): GpuReading | null {
+    if (this.frames === 0) return null;
+    const frames = this.frames;
+    const segments = this.names.map((name, i) => ({ name, ms: (this.sums[i] ?? 0) / frames }));
+    const reading = { frameMs: this.total / frames, segments };
+    this.sums.fill(0);
+    this.total = 0;
+    this.frames = 0;
+    return reading;
+  }
+}
+
+/** Null when the device has no GPU timer (Safari, Firefox, WebGL1, some privacy settings). */
+export function createGpuTimer(gl: TimerGl | null | undefined): GpuTimer | null {
+  if (!gl || typeof gl.createQuery !== 'function') return null;
+  const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as TimerExt | null;
+  if (!ext) return null;
+  return new GpuTimer(gl, ext);
+}

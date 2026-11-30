@@ -7,7 +7,14 @@ import {
   type QualityEvent,
   type QualityState,
 } from './quality';
+import { explainStep, type Decision } from './qualityReason';
 import { getTier, useQuality } from './qualityStore';
+
+/** `?perf` only: sees every state the loop reaches and every decision. */
+export interface QualityObserver {
+  onState: (s: QualityState) => void;
+  onDecision: (d: Decision) => void;
+}
 
 /** What the `?perf` toggle reports instead of the measured FPS. */
 export const FORCED_FPS = 5;
@@ -18,6 +25,9 @@ export interface QualityLoopDeps {
   startedAt: () => number | null;
   isHidden: () => boolean;
   now: () => number;
+  /** `?perf`: the ladder is stopped (no sampling, no decisions) while this says true. */
+  paused?: () => boolean;
+  observe?: QualityObserver;
 }
 
 export interface QualityLoop {
@@ -28,27 +38,44 @@ export interface QualityLoop {
 }
 
 /** The controller's wiring without React or a renderer: meter + store + `stepQuality`. */
-export function createQualityLoop({ meter, startedAt, isHidden, now }: QualityLoopDeps): QualityLoop {
+export function createQualityLoop({ meter, startedAt, isHidden, now, paused, observe }: QualityLoopDeps): QualityLoop {
   const th = THRESHOLDS[getTier()];
   let state: QualityState | null = null;
   let forced = useQuality.getState().forceLow;
+  let wasPaused = false;
 
   const apply = (e: QualityEvent) => {
     if (!state) return;
     const q = useQuality.getState();
+    const prev = state;
     state = stepQuality(state, e, q.ladder, th);
+    if (observe) {
+      observe.onState(state);
+      const d = explainStep(prev, state, e, th, now());
+      if (d) observe.onDecision(d);
+    }
     if (state.stage !== q.stage) q.setStage(state.stage);
     if (state.post !== q.post) q.setPost(state.post);
   };
 
   return {
     tick: () => {
+      if (paused?.()) {
+        wasPaused = true;
+        return;
+      }
       const t0 = startedAt();
       if (t0 === null) return;
       const t = now();
       if (!state) {
         state = initialQuality(t0, useQuality.getState().post);
+        observe?.onState(state);
         if (isHidden()) apply({ type: 'hidden', t });
+      }
+      // Resumed after a pause: what was measured before says nothing about now (same as the toggle).
+      if (wasPaused) {
+        wasPaused = false;
+        apply({ type: 'override', t });
       }
       // The composer failed after the start: the session went plain, the axis is spent.
       const post = useQuality.getState().post;
