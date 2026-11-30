@@ -121,7 +121,7 @@ if [ -n "$d" ] && repo_info "$d" && [ "$main_checkout" = true ]; then
   to_main=false
   grep -qE "${git_opt}\s+(switch|checkout)\s+main\s*$" <<<"$seg" && to_main=true
   if [ "$to_main" = false ] && { grep -qE "${git_opt}\s+switch\b" <<<"$seg" || ! grep -qE "${git_opt}\s+checkout\s+(\S+\s+)?--(\s|$)" <<<"$seg"; }; then
-    block "메인 체크아웃에서 브랜치 전환 금지. 'git worktree add ../outpost-<주제> -b <브랜치> origin/main'을 쓴다."
+    block "메인 체크아웃에서 브랜치 전환 금지. 'git worktree add ../outpost-<주제> -b <브랜치> origin/dev'을 쓴다."
   fi
 fi
 

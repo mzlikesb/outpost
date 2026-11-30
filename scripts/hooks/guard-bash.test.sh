@@ -185,6 +185,23 @@ devwt=$(cd "$devwt" && pwd -P)
 expect 2 "$devwt" "git commit -m x"
 expect 2 "$devwt" "git push"
 
+# Release snapshots (plan 010 E): the planner cuts release/* from a dev commit by pushing a
+# commit to a new ref from a work branch or a detached worktree. Only main/dev targets block.
+expect 0 "$main_dir" "git push origin 0123abc:refs/heads/release/20261130-1"
+expect 0 "$main_dir" "git push origin origin/dev:refs/heads/release/20261130-2"
+relwt="$tmp/relwt"
+git -C "$main_dir" worktree add -q --detach "$relwt" dev
+relwt=$(cd "$relwt" && pwd -P)
+expect 0 "$relwt" "git push origin HEAD:refs/heads/release/20261130-1"
+expect 2 "$relwt" "git push origin HEAD:refs/heads/dev"
+expect 2 "$devwt" "git push origin HEAD:refs/heads/release/20261130-1"
+expect 0 "$relwt" "git push origin --delete release/20261130-1"
+
+# Block messages point new work at origin/dev (plan 010 G).
+msg=$(jq -n --arg d "$main_dir" '{tool_input:{command:"git switch feat/y"},cwd:$d}' | env "${agent_env[@]}" "$guard" 2>&1 >/dev/null)
+if grep -qF 'origin/dev' <<<"$msg" && ! grep -qF 'origin/main' <<<"$msg"; then echo "ok   switch block message names origin/dev"
+else echo "FAIL switch block message: $msg"; fail=1; fi
+
 # The real directory is followed through `cd X &&` and `git -C X`.
 expect 0 "$main_dir" "cd $wt && git switch -c feat/z"
 expect 2 "$main_dir" "cd $wt && git commit -m x"

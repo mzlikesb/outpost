@@ -5,15 +5,19 @@ cd "$(dirname "$0")"
 fail=0
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
+# Required checks carry their source app: 15368 is GitHub Actions (#130). APP overrides it
+# for every check of the next fixture; null means "any source".
+APP=15368
+checks() { jq -c --argjson a "$APP" 'map({context:., app_id:$a})' <<<"$1"; }
 prot() { # prot <contexts-json> <strict> <approvals> <dismiss> <lastpush> <admins>
-  jq -n --argjson c "$1" --argjson s "$2" --argjson a "$3" --argjson d "$4" --argjson l "$5" --argjson e "$6" '{
-    required_status_checks:{contexts:$c,strict:$s},
+  jq -n --argjson c "$1" --argjson k "$(checks "$1")" --argjson s "$2" --argjson a "$3" --argjson d "$4" --argjson l "$5" --argjson e "$6" '{
+    required_status_checks:{contexts:$c,checks:$k,strict:$s},
     required_pull_request_reviews:{required_approving_review_count:$a,dismiss_stale_reviews:$d,require_last_push_approval:$l},
     enforce_admins:{enabled:$e}}'
 }
 devprot() { # devprot <contexts-json> <approvals> <codeowners> <dismiss> <admins> <force> <delete>
-  jq -n --argjson c "$1" --argjson a "$2" --argjson o "$3" --argjson d "$4" --argjson e "$5" --argjson f "$6" --argjson x "$7" '{
-    required_status_checks:{contexts:$c,strict:false},
+  jq -n --argjson c "$1" --argjson k "$(checks "$1")" --argjson a "$2" --argjson o "$3" --argjson d "$4" --argjson e "$5" --argjson f "$6" --argjson x "$7" '{
+    required_status_checks:{contexts:$c,checks:$k,strict:false},
     required_pull_request_reviews:{required_approving_review_count:$a,require_code_owner_reviews:$o,dismiss_stale_reviews:$d},
     enforce_admins:{enabled:$e}, allow_force_pushes:{enabled:$f}, allow_deletions:{enabled:$x}}'
 }
@@ -59,6 +63,19 @@ check "dev admins not enforced" 1 "dev enforce_admins" "$OK_P" "$OK_R" "$(devpro
 check "dev allows force push" 1 "dev allow_force_pushes" "$OK_P" "$OK_R" "$(devprot "$D4" 0 true true true true false)"
 check "dev allows deletion" 1 "dev allow_deletions" "$OK_P" "$OK_R" "$(devprot "$D4" 0 true true true false true)"
 check "dev without PR requirement" 1 "dev pull_request_required" "$OK_P" "$OK_R" '{"required_status_checks":{"contexts":["ci","pr-check","codex-reviewed-dev","actionlint"]},"enforce_admins":{"enabled":true}}'
+
+# Check sources (#130): a status written by anyone with write access must not satisfy a check.
+APP=null; ANY_P=$(prot "$C4" false 1 true true true); ANY_D=$(devprot "$D4" 0 true true true false false)
+APP=42; OTHER_P=$(prot "$C4" false 1 true true true); OTHER_D=$(devprot "$D4" 0 true true true false false)
+APP=15368
+check "main check from any source" 1 "main required_check_apps" "$ANY_P" "$OK_R"
+check "main check from another app" 1 "main required_check_apps" "$OTHER_P" "$OK_R"
+check "dev check from any source" 1 "dev required_check_apps" "$OK_P" "$OK_R" "$ANY_D"
+check "dev check from another app" 1 "dev required_check_apps" "$OK_P" "$OK_R" "$OTHER_D"
+ONE_ANY=$(jq '.required_status_checks.checks |= map(if .context == "codex-reviewed-dev" then .app_id = null else . end)' <<<"$OK_D")
+check "dev codex-reviewed-dev alone from any source" 1 "codex-reviewed-dev@any" "$OK_P" "$OK_R" "$ONE_ANY"
+NO_CHECKS=$(jq 'del(.required_status_checks.checks)' <<<"$OK_P")
+check "main without checks[] (old API shape)" 1 "main required_check_apps" "$NO_CHECKS" "$OK_R"
 
 # DEV_FLOW is shown, not compared.
 check "DEV_FLOW on shown" 0 "DEV_FLOW=on" "$OK_P" "$OK_R" "$OK_D" on
