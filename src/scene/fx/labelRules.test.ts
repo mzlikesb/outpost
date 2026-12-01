@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { MODULE_IDS, type Fault, type ModuleId } from '../../../shared/protocol';
-import { badgeText, dotText, holdingModules, INTRO_MS, labelPlan, type LabelInput } from './labelRules';
+import {
+  badgeShowsReading,
+  badgeText,
+  dotText,
+  holdingModules,
+  INTRO_MS,
+  labelPlan,
+  type LabelInput,
+} from './labelRules';
 
 const T = 1_800_000_000_000;
 const f = (moduleId: ModuleId, age: number): Fault => ({ id: `f-${moduleId}`, moduleId, createdAt: T - age });
@@ -159,5 +167,17 @@ describe('dotText', () => {
   it('names the module next to the mark, so a dot says which one is broken', () => {
     expect(dotText('habitat')).toBe('⚠ 거주 돔');
     expect(dotText('comms')).toBe('⚠ 통신탑');
+  });
+});
+
+describe('badgeShowsReading (#144)', () => {
+  it('the sensor line only when this is the one broken module; with several, a one-line card that covers less', () => {
+    expect(badgeShowsReading(1)).toBe(true);
+    expect(badgeShowsReading(2)).toBe(false);
+    expect(badgeShowsReading(5)).toBe(false);
+  });
+
+  it('no faults at all is not a reason to hide it either (nothing to draw anyway)', () => {
+    expect(badgeShowsReading(0)).toBe(true);
   });
 });

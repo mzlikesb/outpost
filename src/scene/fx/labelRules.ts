@@ -91,6 +91,15 @@ export function badgeText(id: BaseModuleId, state: { othersHolding: boolean; pan
   return state.panelOpen ? head : `${head} · 눌러서 수리`;
 }
 
+/**
+ * The badge's second line (the sensor reading) shows only while one module is broken. With several
+ * broken, the two-line card hung over the modules behind it on a phone (#144); the reading is in the
+ * module's panel anyway.
+ */
+export function badgeShowsReading(faultCount: number): boolean {
+  return faultCount <= 1;
+}
+
 /** A small dot names its module: `⚠ 거주 돔`. */
 export function dotText(id: BaseModuleId): string {
   return `⚠ ${moduleName(id)}`;
