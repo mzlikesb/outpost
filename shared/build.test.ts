@@ -31,7 +31,7 @@ const at = (i: number) => BUILDABLE_CELLS[i]!;
 
 function mod(cell: Cell, overrides: Partial<PlacedModule> = {}): PlacedModule {
   return {
-    id: `m-${cell.cx}_${cell.cz}`,
+    id: `m-${cell.cx}-${cell.cz}`,
     kind: 'oxygen',
     cx: cell.cx,
     cz: cell.cz,
