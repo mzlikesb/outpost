@@ -83,16 +83,19 @@ function stepDecision(prev: QualityState, next: QualityState, e: QualityEvent, t
   // What the step judged slowness and a drop's effect by (desktop: the clamped mean).
   const judged = tier === 'desktop' ? (e.slowFps ?? e.fps) : e.fps;
   const fps = fmt(judged);
+  // Desktop: the clamped value hides a sub-30 mean, so show the mean next to it when they differ.
+  const meanNote =
+    tier === 'desktop' && e.slowFps !== undefined && Math.abs(judged - e.fps) >= 0.5 ? ` (mean ${fmt(e.fps)})` : '';
   if (next.post > prev.post) {
-    return { t, kind: 'post', text: `post ${POST_STEP_NAMES[prev.post]} off fps ${fps}<${fmt(th.down)}` };
+    return { t, kind: 'post', text: `post ${POST_STEP_NAMES[prev.post]} off fps ${fps}<${fmt(th.down)}${meanNote}` };
   }
   if (next.stage > prev.stage) {
-    return { t, kind: 'drop', text: `drop ${prev.stage}→${next.stage} fps ${fps}<${fmt(th.down)}` };
+    return { t, kind: 'drop', text: `drop ${prev.stage}→${next.stage} fps ${fps}<${fmt(th.down)}${meanNote}` };
   }
   if (next.stage < prev.stage) {
     if (prev.dropCheck !== null) {
       const need = fmt(Math.min(prev.dropCheck.fps * DROP_GAIN, th.settle));
-      return { t, kind: 'undo', text: `undo drop ${prev.stage}→${next.stage}: fps ${fps}<${need}` };
+      return { t, kind: 'undo', text: `undo drop ${prev.stage}→${next.stage}: fps ${fmt(e.fps)}<${need}` };
     }
     const meanFps = fmt(e.fps);
     const byThreshold = e.fps > th.up && prev.aboveSince !== null && e.t - prev.aboveSince >= UP_HOLD_MS;
@@ -105,10 +108,11 @@ function stepDecision(prev: QualityState, next: QualityState, e: QualityEvent, t
         };
   }
   if (prev.dropCheck !== null && next.dropCheck === null && !e.forced) {
-    const need = fmt(Math.min(prev.dropCheck.fps * DROP_GAIN, th.settle));
+    const gain = prev.dropCheck.fps * DROP_GAIN;
+    const cmp = e.fps >= gain ? `fps ${fmt(e.fps)}≥${fmt(gain)}` : `fps ${fps}≥${fmt(th.settle)}`;
     const added = next.locks.length > prev.locks.length ? next.locks[next.locks.length - 1] : undefined;
     const lock = added ? `, lock stage ${added.stage}` : '';
-    return { t, kind: 'keep', text: `drop ${prev.dropCheck.from}→${prev.stage} kept: fps ${fps}≥${need}${lock}` };
+    return { t, kind: 'keep', text: `drop ${prev.dropCheck.from}→${prev.stage} kept: ${cmp}${lock}` };
   }
   return null;
 }

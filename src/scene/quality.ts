@@ -282,9 +282,10 @@ export const FAIL_WINDOW_MS = 10000;
 export const BACKOFF_START_MS = 30000;
 export const BACKOFF_MAX_MS = 480000;
 /**
- * Frame-capped devices (a 30 Hz low-power Safari): dropping a stage cannot raise the FPS. If the
- * mean once the cooldown ends is not at least `min(before x this, th.settle)` (settle: the display
- * keeps up with T, so a drop capped by the refresh rate still counts), the drop is undone and no
+ * Frame-capped devices (a 30 Hz low-power Safari): dropping a stage cannot raise the FPS. `before`
+ * is the mean at the drop. If the mean once the cooldown ends is not at least `before x this`, and
+ * the judged (desktop: clamped) rate is not at least `th.settle` (the display keeps up with T, so a
+ * drop capped by the refresh rate still counts), the drop is undone and no
  * drop goes below that stage until the FPS clears `up` (the cap is gone) or falls to `FLOOR_LOSS`
  * of the FPS at the undo for the down hold (something else got slower: dropping is tried again,
  * and checked again).
@@ -457,7 +458,7 @@ function sample(
 
   if (s.dropCheck !== null) {
     const { from, fps: before, pixels: dropPixels } = s.dropCheck;
-    if (forced || slowFps >= Math.min(before * DROP_GAIN, th.settle)) {
+    if (forced || fps >= before * DROP_GAIN || slowFps >= th.settle) {
       // On desktop a kept drop that gave up resolution is not gone back to until the render pixels shrink.
       const lock = tier === 'desktop' && !forced && (ladder.dpr[from] ?? 1) > (ladder.dpr[s.stage] ?? 1);
       return {
@@ -488,7 +489,7 @@ function sample(
       lastUpAt: -Infinity,
       upBlockedUntil: failedUp ? t + s.backoffMs : s.upBlockedUntil,
       backoffMs: failedUp ? Math.min(s.backoffMs * 2, BACKOFF_MAX_MS) : s.backoffMs,
-      dropCheck: forced ? null : { from: s.stage, fps: slowFps, pixels: pixels ?? null },
+      dropCheck: forced ? null : { from: s.stage, fps, pixels: pixels ?? null },
     };
   }
 
