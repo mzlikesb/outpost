@@ -127,16 +127,27 @@ describe('describeLadder', () => {
       ...initialQuality(0, POST_FULL),
       stage: 2,
       floor: { stage: 2, fps: 30.4 },
-      dropCheck: { from: 1, fps: 44 },
+      dropCheck: { from: 1, fps: 44, pixels: 3_163_032 },
       belowSince: 7000,
       aboveSince: null,
+      frameMs: 1000 / 120,
+      locks: [
+        { stage: 0, pixels: 3_163_032 },
+        { stage: 1, pixels: null },
+      ],
     };
     expect(describeLadder(s, 9500)).toEqual([
       'ladder: stage 2 post full',
+      'target: T 8.3 ms (120 Hz)',
+      'locks: stage 0 @ 3.16 MP, stage 1 @ ? MP',
       'floor: stage 2 @ 30 fps',
       'dropCheck: from 1 @ 44 fps',
       'below 2.5s / above -',
     ]);
+  });
+
+  it('a fresh ladder: 60 Hz, no locks', () => {
+    expect(describeLadder(initialQuality(0), 0).slice(1, 3)).toEqual(['target: T 16.7 ms (60 Hz)', 'locks: none']);
   });
 
   it('before the ladder started', () => {

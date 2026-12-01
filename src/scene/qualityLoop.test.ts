@@ -1,10 +1,25 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DOWN_HOLD_MS, FpsMeter, POST_FULL, POST_NO_AO, POST_OFF, SAMPLE_MS, WARMUP_MS } from './quality';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  BASE_FRAME_MS,
+  DOWN_HOLD_MS,
+  FpsMeter,
+  POST_FULL,
+  POST_NO_AO,
+  POST_OFF,
+  RefreshTally,
+  SAMPLE_MS,
+  UP_HOLD_MS,
+  WARMUP_MS,
+  type QualityState,
+} from './quality';
 import { FORCED_FPS, createQualityLoop } from './qualityLoop';
 import { resetQualityStoreForTest, useQuality } from './qualityStore';
 
 beforeEach(() => resetQualityStoreForTest());
-afterEach(() => resetQualityStoreForTest());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetQualityStoreForTest();
+});
 
 function setup(opts: { hidden?: boolean; started?: number | null } = {}) {
   const meter = new FpsMeter();
@@ -155,7 +170,8 @@ describe('createQualityLoop, ?perf hooks', () => {
   it('reports a decision with its reason to the observer', () => {
     const { runTo, decisions } = perfSetup({ on: false });
     runTo(WARMUP_MS + DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
-    expect(decisions).toEqual(['drop 0→3 fps 10<50']); // dpr 1 in the test env: stages 0, 3, 4
+    // dpr 1 in the test env: stages 0, 3, 4. T is decided (and logged) once the warmup ends.
+    expect(decisions).toEqual(['target T 16.7 ms (60 Hz)', 'drop 0→3 fps 10<55.6']);
   });
 
   it('a paused ladder samples nothing and decides nothing, then starts clean', () => {
@@ -168,12 +184,113 @@ describe('createQualityLoop, ?perf hooks', () => {
     paused.on = false;
     // The hold counts from the resume: one sample after it is not enough to drop.
     runTo(WARMUP_MS + 3 * DOWN_HOLD_MS + SAMPLE_MS, 10);
-    expect(decisions).toEqual([]);
+    expect(decisions.filter((d) => !d.startsWith('target'))).toEqual([]);
   });
 
   it('without the hooks the loop is as before (no observer, never paused)', () => {
     const { runTo } = setup();
     runTo(WARMUP_MS + DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
     expect(useQuality.getState().stage + useQuality.getState().post).toBeGreaterThan(0);
+  });
+});
+
+describe('createQualityLoop, frame-time target and locks (011 C)', () => {
+  /** A loop with a refresh tally and a render-pixel source; frames go to both meter and tally. */
+  function tSetup() {
+    const meter = new FpsMeter();
+    const tally = new RefreshTally();
+    const env = { t: 0, hidden: false, pixels: 1_000_000 };
+    let state: QualityState | null = null;
+    const decisions: string[] = [];
+    const loop = createQualityLoop({
+      meter,
+      tally,
+      pixels: () => env.pixels,
+      startedAt: () => 0,
+      isHidden: () => env.hidden,
+      now: () => env.t,
+      observe: {
+        onState: (s) => {
+          state = s;
+        },
+        onDecision: (d) => decisions.push(d.text),
+      },
+    });
+    /** `fps` may depend on the store's current stage. */
+    const runTo = (until: number, fps: number | ((stage: number) => number)) => {
+      while (env.t < until) {
+        const f = typeof fps === 'number' ? fps : fps(useQuality.getState().stage);
+        for (let i = 0; i < f * (SAMPLE_MS / 1000); i++) {
+          meter.push(1 / f);
+          tally.push(1 / f);
+        }
+        env.t += SAMPLE_MS;
+        loop.tick();
+      }
+    };
+    return { env, loop, runTo, decisions, state: () => state };
+  }
+
+  it('desktop: T comes from the warmup frames; at 120 Hz a steady 60 fps is slow', () => {
+    const { runTo, state, decisions } = tSetup();
+    runTo(WARMUP_MS, 120);
+    expect(state()?.frameMs).toBeCloseTo(1000 / 120, 6);
+    expect(decisions[0]).toBe('target T 8.3 ms (120 Hz)');
+    runTo(WARMUP_MS + DOWN_HOLD_MS + 2 * SAMPLE_MS, 60);
+    expect(useQuality.getState().stage).toBeGreaterThan(0);
+  });
+
+  it('desktop at 60 Hz: a steady 60 fps is fine', () => {
+    const { runTo, state } = tSetup();
+    runTo(WARMUP_MS + 30000, 60);
+    expect(state()?.frameMs).toBe(BASE_FRAME_MS);
+    expect(useQuality.getState().stage).toBe(0);
+  });
+
+  it('T is judged once, at the end of the warmup: faster frames later and a tab return change nothing', () => {
+    const { env, loop, runTo, state, decisions } = tSetup();
+    runTo(WARMUP_MS, 60);
+    runTo(WARMUP_MS + 20000, 144);
+    expect(state()?.frameMs).toBe(BASE_FRAME_MS);
+    env.hidden = true;
+    loop.onVisibility();
+    env.hidden = false;
+    loop.onVisibility();
+    runTo(WARMUP_MS + 40000, 144);
+    expect(state()?.frameMs).toBe(BASE_FRAME_MS);
+    expect(decisions.filter((d) => d.startsWith('target'))).toHaveLength(1);
+  });
+
+  it('mobile: T stays 60 even on 120 Hz frames', () => {
+    vi.stubGlobal('window', {
+      innerWidth: 390,
+      innerHeight: 844,
+      devicePixelRatio: 2,
+      matchMedia: () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }),
+    });
+    resetQualityStoreForTest();
+    expect(useQuality.getState().tier).toBe('mobile');
+    const { runTo, state } = tSetup();
+    runTo(WARMUP_MS + 5000, 120);
+    expect(state()?.frameMs).toBe(BASE_FRAME_MS);
+    // Mobile line is still 27 fps: 40 is fine.
+    runTo(WARMUP_MS + 30000, 40);
+    expect(useQuality.getState().stage).toBe(0);
+  });
+
+  it('a slow-dropped dpr stage stays locked until the render pixels shrink 25 %', () => {
+    useQuality.getState().setDeviceDpr(2); // ladder 1.5 / 1.25 / 1
+    const { env, runTo, state, decisions } = tSetup();
+    runTo(WARMUP_MS, 60);
+    runTo(WARMUP_MS + 10000, (stage) => (stage === 0 ? 40 : 60));
+    expect(useQuality.getState().stage).toBe(1);
+    expect(state()?.locks).toEqual([{ stage: 0, pixels: 1_000_000 }]);
+    runTo(WARMUP_MS + 120000, (stage) => (stage === 0 ? 40 : 60));
+    expect(useQuality.getState().stage).toBe(1);
+    env.pixels = 750_000;
+    runTo(WARMUP_MS + 120000 + UP_HOLD_MS + 2 * SAMPLE_MS, 60);
+    expect(state()?.locks).toEqual([]);
+    expect(useQuality.getState().stage).toBe(0);
+    expect(decisions.some((d) => d.startsWith('unlock stage 0'))).toBe(true);
   });
 });
