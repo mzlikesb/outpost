@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  POST_FULL,
-  POST_OFF,
-  SAMPLE_MS,
-  buildLadder,
-  initialQuality,
-  stepQuality,
-  type QualityState,
-} from './quality';
+import { POST_FULL, POST_OFF, SAMPLE_MS, buildLadder, initialQuality, stepQuality, type QualityState } from './quality';
 import { explainStep, pushDecision, type Decision } from './qualityReason';
 
 const FULL = buildLadder('desktop', 2);

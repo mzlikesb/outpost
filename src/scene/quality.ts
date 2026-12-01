@@ -245,9 +245,10 @@ export const BACKOFF_MAX_MS = 480000;
 /**
  * Frame-capped devices (a 30 Hz low-power Safari): dropping a stage cannot raise the FPS. If the
  * mean once the cooldown ends is not at least `min(before x this, th.settle)` (settle: the display
- * keeps up with T), the drop is undone and no drop goes below that stage until the FPS clears `up` (the cap is gone) or falls
- * to `FLOOR_LOSS` of the FPS at the undo for `DOWN_HOLD_MS` (something else got slower: dropping
- * is tried again, and checked again).
+ * keeps up with T, so a drop capped by the refresh rate still counts), the drop is undone and no
+ * drop goes below that stage until the FPS clears `up` (the cap is gone) or falls to `FLOOR_LOSS`
+ * of the FPS at the undo for `DOWN_HOLD_MS` (something else got slower: dropping is tried again,
+ * and checked again).
  */
 export const DROP_GAIN = 1.1;
 export const FLOOR_LOSS = 0.85;

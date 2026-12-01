@@ -29,7 +29,6 @@ import {
 
 /** 60 Hz criteria (011 C): slow under ~55.6 fps, up over 58.2. */
 const DESK = thresholdsFor('desktop', BASE_FRAME_MS);
-const MOBILE = thresholdsFor('mobile', BASE_FRAME_MS);
 const FULL = buildLadder('desktop', 2);
 /** A dpr 1 desktop: stages 0, 3, 4 share one dpr, so no drop is a dpr drop and nothing is locked (011 C.4). */
 const ONE = buildLadder('desktop', 1);
@@ -559,7 +558,7 @@ describe('thresholdsFor (C.2 + R1, R3)', () => {
     expect(th.down).toBeCloseTo(1000 / (HZ(60) * 1.08), 9);
     expect(th.down).toBeCloseTo(55.556, 3);
     expect(th.up).toBeCloseTo(58.2, 9);
-    expect(th.settle).toBeCloseTo((1000 / HZ(60)) / 1.08, 9);
+    expect(th.settle).toBeCloseTo(1000 / HZ(60) / 1.08, 9);
   });
   it('desktop: up stays above the slow line at 60, 90, 120 and 144 Hz', () => {
     for (const hz of [60, 90, 120, 144]) {
@@ -662,7 +661,16 @@ describe('stepQuality: dpr stage lock (C.4 + R4, R5)', () => {
   const P = 1_000_000;
   /** Slow (40) at stage 0, 60 below it: the 0 -> 1 drop is kept and stage 0 is locked. */
   const lockedAt0 = (pixels = P) => {
-    const r = run(ready(), T0, T0 + 8000, (stage) => (stage === 0 ? 40 : 60), FULL, 'desktop', false, () => pixels);
+    const r = run(
+      ready(),
+      T0,
+      T0 + 8000,
+      (stage) => (stage === 0 ? 40 : 60),
+      FULL,
+      'desktop',
+      false,
+      () => pixels,
+    );
     expect(r.state.stage).toBe(1);
     return r.state;
   };
@@ -671,29 +679,83 @@ describe('stepQuality: dpr stage lock (C.4 + R4, R5)', () => {
     expect(lockedAt0().locks).toEqual([{ stage: 0, pixels: P }]);
   });
   it('a locked stage is never gone back to, by threshold or probe, for the session', () => {
-    const r = run(lockedAt0(), T0 + 8000, T0 + 3600000, () => 60, FULL, 'desktop', false, () => P);
+    const r = run(
+      lockedAt0(),
+      T0 + 8000,
+      T0 + 3600000,
+      () => 60,
+      FULL,
+      'desktop',
+      false,
+      () => P,
+    );
     expect(r.changes).toEqual([]);
     expect(r.state.stage).toBe(1);
   });
   it('an undone drop locks nothing', () => {
-    const r = run(ready(), T0, T0 + 60000, () => 30, FULL, 'desktop', false, () => P);
+    const r = run(
+      ready(),
+      T0,
+      T0 + 60000,
+      () => 30,
+      FULL,
+      'desktop',
+      false,
+      () => P,
+    );
     expect(r.state.locks).toEqual([]);
   });
   it('a forced (?perf toggle) drop locks nothing', () => {
-    const r = run(ready(), T0, T0 + 30000, () => 5, FULL, 'desktop', true, () => P);
+    const r = run(
+      ready(),
+      T0,
+      T0 + 30000,
+      () => 5,
+      FULL,
+      'desktop',
+      true,
+      () => P,
+    );
     expect(r.state.stage).toBe(4);
     expect(r.state.locks).toEqual([]);
   });
   it('a geometry drop (same dpr, 2 -> 3) is not locked and comes back up', () => {
     const s = { ...ready(), stage: 2 };
-    let r = run(s, T0, T0 + 8000, (stage) => (stage <= 2 ? 40 : 60), FULL, 'desktop', false, () => P);
+    let r = run(
+      s,
+      T0,
+      T0 + 8000,
+      (stage) => (stage <= 2 ? 40 : 60),
+      FULL,
+      'desktop',
+      false,
+      () => P,
+    );
     expect(r.state).toMatchObject({ stage: 3, locks: [] });
-    r = run(r.state, T0 + 8000, T0 + 20000, () => 60, FULL, 'desktop', false, () => P);
+    r = run(
+      r.state,
+      T0 + 8000,
+      T0 + 20000,
+      () => 60,
+      FULL,
+      'desktop',
+      false,
+      () => P,
+    );
     expect(r.changes[0]?.[1]).toBe(2);
   });
   it('each kept dpr drop adds its own lock', () => {
     const fps = [40, 45, 60, 60, 60];
-    const r = run(ready(), T0, T0 + 30000, (stage) => at(fps, stage), FULL, 'desktop', false, () => P);
+    const r = run(
+      ready(),
+      T0,
+      T0 + 30000,
+      (stage) => at(fps, stage),
+      FULL,
+      'desktop',
+      false,
+      () => P,
+    );
     expect(r.state.stage).toBe(2);
     expect(r.state.locks).toEqual([
       { stage: 0, pixels: P },
@@ -701,32 +763,108 @@ describe('stepQuality: dpr stage lock (C.4 + R4, R5)', () => {
     ]);
   });
   it('unlock boundary: render pixels down exactly 25 % unlocks (then up after the hold); one pixel less of a shrink does not', () => {
-    const shrunk = run(lockedAt0(), T0 + 8000, T0 + 30000, () => 60, FULL, 'desktop', false, () => P * 0.75);
+    const shrunk = run(
+      lockedAt0(),
+      T0 + 8000,
+      T0 + 30000,
+      () => 60,
+      FULL,
+      'desktop',
+      false,
+      () => P * 0.75,
+    );
     expect(shrunk.state.locks).toEqual([]);
     // Up timers do not run while the stage above is locked: a full 6 s hold from the unlock.
     expect(shrunk.changes).toEqual([[T0 + 8000 + UP_HOLD_MS, 0]]);
-    const almost = run(lockedAt0(), T0 + 8000, T0 + 600000, () => 60, FULL, 'desktop', false, () => P * 0.75 + 1);
+    const almost = run(
+      lockedAt0(),
+      T0 + 8000,
+      T0 + 600000,
+      () => 60,
+      FULL,
+      'desktop',
+      false,
+      () => P * 0.75 + 1,
+    );
     expect(almost.state.locks).toHaveLength(1);
     expect(almost.state.stage).toBe(1);
   });
   it('a bigger window keeps the lock', () => {
-    const r = run(lockedAt0(), T0 + 8000, T0 + 600000, () => 60, FULL, 'desktop', false, () => P * 2);
+    const r = run(
+      lockedAt0(),
+      T0 + 8000,
+      T0 + 600000,
+      () => 60,
+      FULL,
+      'desktop',
+      false,
+      () => P * 2,
+    );
     expect(r.state.stage).toBe(1);
   });
   it('fullscreen 1710x1112 -> a 1470x956 window (-26 %) unlocks; 1512x982 (-22 %) does not', () => {
     const full = renderPixels(1710, 1112, 2, 'desktop');
     const s = lockedAt0(full);
-    expect(run(s, T0 + 8000, T0 + 30000, () => 60, FULL, 'desktop', false, () => renderPixels(1470, 956, 2, 'desktop')).state.locks).toEqual([]);
-    expect(run(s, T0 + 8000, T0 + 30000, () => 60, FULL, 'desktop', false, () => renderPixels(1512, 982, 2, 'desktop')).state.locks).toHaveLength(1);
+    expect(
+      run(
+        s,
+        T0 + 8000,
+        T0 + 30000,
+        () => 60,
+        FULL,
+        'desktop',
+        false,
+        () => renderPixels(1470, 956, 2, 'desktop'),
+      ).state.locks,
+    ).toEqual([]);
+    expect(
+      run(
+        s,
+        T0 + 8000,
+        T0 + 30000,
+        () => 60,
+        FULL,
+        'desktop',
+        false,
+        () => renderPixels(1512, 982, 2, 'desktop'),
+      ).state.locks,
+    ).toHaveLength(1);
   });
   it('moved from a Retina screen (dpr 2) to a dpr 1 monitor: same formula, the lock comes off', () => {
     const s = lockedAt0(renderPixels(1470, 956, 2, 'desktop'));
-    const same = run(s, T0 + 8000, T0 + 30000, () => 60, FULL, 'desktop', false, () => renderPixels(1470, 956, 1, 'desktop'));
+    const same = run(
+      s,
+      T0 + 8000,
+      T0 + 30000,
+      () => 60,
+      FULL,
+      'desktop',
+      false,
+      () => renderPixels(1470, 956, 1, 'desktop'),
+    );
     expect(same.state.locks).toEqual([]);
-    const big = run(s, T0 + 8000, T0 + 30000, () => 60, FULL, 'desktop', false, () => renderPixels(1920, 1080, 1, 'desktop'));
+    const big = run(
+      s,
+      T0 + 8000,
+      T0 + 30000,
+      () => 60,
+      FULL,
+      'desktop',
+      false,
+      () => renderPixels(1920, 1080, 1, 'desktop'),
+    );
     expect(big.state.locks).toEqual([]);
     // A dpr 1.5 screen of the same size renders the same pixels (top dpr 1.5): still locked.
-    const mid = run(s, T0 + 8000, T0 + 30000, () => 60, FULL, 'desktop', false, () => renderPixels(1470, 956, 1.5, 'desktop'));
+    const mid = run(
+      s,
+      T0 + 8000,
+      T0 + 30000,
+      () => 60,
+      FULL,
+      'desktop',
+      false,
+      () => renderPixels(1470, 956, 1.5, 'desktop'),
+    );
     expect(mid.state.locks).toHaveLength(1);
   });
   it('override (?perf toggle) clears the locks', () => {
@@ -738,25 +876,61 @@ describe('stepQuality: dpr stage lock (C.4 + R4, R5)', () => {
 describe('stepQuality: tab hidden and shown again (R5)', () => {
   it('hiding clears the slow hold and a pending drop check', () => {
     // Dropped 0 -> 1, the check still pending.
-    let s = run(ready(), T0, T0 + 2100, () => 40, FULL, 'desktop', false, () => 1e6).state;
+    let s = run(
+      ready(),
+      T0,
+      T0 + 2100,
+      () => 40,
+      FULL,
+      'desktop',
+      false,
+      () => 1e6,
+    ).state;
     expect(s.dropCheck).not.toBeNull();
     s = stepQuality(s, { type: 'hidden', t: T0 + 2500 }, FULL, 'desktop');
     expect(s).toMatchObject({ dropCheck: null, belowSince: null });
     s = stepQuality(s, { type: 'visible', t: T0 + 20000 }, FULL, 'desktop');
     expect(s).toMatchObject({ dropCheck: null, belowSince: null });
     // Fast after the return: nothing to keep, nothing locked; slow-looking at first: nothing undone.
-    const r = run(s, T0 + 20000, T0 + 40000, (_, t) => (t < T0 + 22000 ? 10 : 60), FULL, 'desktop', false, () => 1e6);
+    const r = run(
+      s,
+      T0 + 20000,
+      T0 + 40000,
+      (_, t) => (t < T0 + 22000 ? 10 : 60),
+      FULL,
+      'desktop',
+      false,
+      () => 1e6,
+    );
     expect(r.state.locks).toEqual([]);
     expect(r.state.floor).toBeNull();
   });
   it('slow frames right after the return do not drop (and so do not lock) a stage', () => {
     // 1.5 s of a 2 s hold before hiding.
-    let s = run(ready(), T0, T0 + 1500, () => 40, FULL, 'desktop', false, () => 1e6).state;
+    let s = run(
+      ready(),
+      T0,
+      T0 + 1500,
+      () => 40,
+      FULL,
+      'desktop',
+      false,
+      () => 1e6,
+    ).state;
     s = stepQuality(s, { type: 'hidden', t: T0 + 1500 }, FULL, 'desktop');
     const back = T0 + 10000;
     s = stepQuality(s, { type: 'visible', t: back }, FULL, 'desktop');
     // Ignored for RESUME_IGNORE_MS, then 1.5 s more of slow frames (short of a fresh 2 s hold), then fine.
-    const r = run(s, back, back + 60000, (_, t) => (t < back + RESUME_IGNORE_MS + 1500 ? 20 : 60), FULL, 'desktop', false, () => 1e6);
+    const r = run(
+      s,
+      back,
+      back + 60000,
+      (_, t) => (t < back + RESUME_IGNORE_MS + 1500 ? 20 : 60),
+      FULL,
+      'desktop',
+      false,
+      () => 1e6,
+    );
     expect(r.changes).toEqual([]);
     expect(r.state.locks).toEqual([]);
   });
