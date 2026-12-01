@@ -136,6 +136,32 @@ dcheck "dev: Approve, then findings, then a newer findings review -> pending" pe
 dcheck "dev: Approve after findings but before the state summary changed -> pending" pending dev "[$(jq -n --arg b "$(state "$HEAD" completed | sed 's/"has_any_findings":false/"has_any_findings":true/')" '{user:{login:"chatgpt-codex-connector[bot]"},body:$b,created_at:"2026-11-28T07:00:00Z",updated_at:"2026-11-28T09:30:00Z"}')]" "[$FIND_R,$APPROVE]" "[$(inline 11 "$HEAD")]"
 dcheck "dev: findings, Approve after, then changes requested -> pending" pending dev '[]' "[$FIND_R,$APPROVE,$(rev 34 mzlikesb CHANGES_REQUESTED "$HEAD" 2026-11-28T09:40:00Z "")]" "[$(inline 11 "$HEAD")]"
 
+# #139: the state summary reports the PR's unresolved threads, not just the head's. With a
+# clean receipt for head, only Codex inline comments made on (or carried to) head can hold it.
+# inline_at <review-id> <commit_id> <original_commit_id> [login]
+inline_at() { jq -n --argjson r "$1" --arg c "$2" --arg o "$3" --arg l "${4:-chatgpt-codex-connector[bot]}" \
+  '{pull_request_review_id:$r,commit_id:$c,original_commit_id:$o,user:{login:$l},body:"P1 something"}'; }
+STATE_UNRESOLVED=$(user "$BOT" "$(state "$HEAD" completed | sed 's/"has_any_findings":false/"has_any_findings":true,"has_unresolved_findings":true/')")
+OLD_FIND_R=$(rev 41 "$BOT" COMMENTED "$OLD" "$T1" "$(FIND_RECEIPT "${OLD:0:10}")")
+OLD_INLINE=$(inline_at 41 "$OLD" "$OLD")
+CLEAN_HEAD_R=$(rev 42 "$BOT" COMMENTED "$HEAD" "$T2" "$(CLEAN_RECEIPT "${HEAD:0:10}")")
+dcheck "dev #139: old unresolved + summary findings + clean head receipt (comment) -> success" success dev \
+  "[$STATE_UNRESOLVED,$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_INLINE]"
+dcheck "dev #139: old unresolved + summary findings + clean head receipt (review) -> success" success dev \
+  "[$STATE_UNRESOLVED]" "[$OLD_FIND_R,$CLEAN_HEAD_R]" "[$OLD_INLINE]"
+dcheck "dev #139: clean head receipt + Codex inline made on head (other review) -> pending" pending dev \
+  "[$STATE_UNRESOLVED,$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_INLINE,$(inline_at 43 "$HEAD" "$HEAD")]"
+dcheck "dev #139: clean head receipt + old Codex inline carried to head -> pending" pending dev \
+  "[$STATE_UNRESOLVED,$CLEAN_C]" "[$OLD_FIND_R]" "[$(inline_at 41 "$HEAD" "$OLD")]"
+dcheck "dev #139: clean head receipt + head inline by someone else -> success" success dev \
+  "[$STATE_UNRESOLVED,$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_INLINE,$(inline_at 44 "$HEAD" "$HEAD" mzlikesb)]"
+dcheck "dev #139: no receipt, summary only with findings -> pending (unchanged)" pending dev \
+  "[$STATE_UNRESOLVED]" "[$OLD_FIND_R]" "[$OLD_INLINE]"
+dcheck "dev #139: no receipt, summary only without findings -> success (unchanged)" success dev \
+  "[$(user "$BOT" "$(state "$HEAD" completed)")]" "[$OLD_FIND_R]" "[$OLD_INLINE]"
+dcheck "dev #139: findings receipt on head + summary findings -> pending (unchanged)" pending dev \
+  "[$STATE_UNRESOLVED]" "[$FIND_R]" "[$(inline 11 "$HEAD")]"
+
 # Status context per base (statuses are per SHA): the same head in a dev PR and a main PR.
 ctx() { # ctx <base or ""> -> "context state" for the findings-only head
   echo '[]' >"$tmp/c.json"; echo "[$FIND_R]" >"$tmp/r.json"; echo "[$(inline 11 "$HEAD")]" >"$tmp/rc.json"
