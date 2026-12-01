@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { BuildUi } from './build/BuildUi';
 import { loadBase } from './net/api';
 import { startSocket } from './net/socket';
 import { BaseCanvas } from './scene/BaseCanvas';
@@ -24,6 +25,7 @@ export function App() {
       <Hud />
       <PartsFlight />
       <BottomStack />
+      <BuildUi />
       <ScreenFlash />
     </>
   );

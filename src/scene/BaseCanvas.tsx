@@ -1,5 +1,6 @@
 import { Canvas } from '@react-three/fiber';
 import { useRef } from 'react';
+import { BuildScene } from '../build/BuildScene';
 import { useStore } from '../store';
 import { MODULES } from '../modules';
 import { AsteroidBelt } from './AsteroidBelt';
@@ -77,6 +78,7 @@ export function BaseCanvas() {
         </LabelPlanProvider>
         <PresenceLights />
         <PartPiece />
+        <BuildScene />
         <CameraRig />
         {!reducedMotion && <CameraShake />}
         <QualityController />

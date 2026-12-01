@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
+import { effectiveParts } from '../build/buildLogic';
+import { useBuild } from '../build/buildStore';
 import { selectFaults, selectPartsChip, selectReady, selectServerNow, useStore } from '../store';
 import { subscribeClock } from './clock';
 import {
@@ -166,7 +168,10 @@ function LastRepair() {
 
 /** `부품 3/5` between the uptime and `기록` (plan 009 R4); `부품 가득`, accented, at the cap. */
 function PartsChip() {
-  const parts = useStore(selectPartsChip);
+  const server = useStore(selectPartsChip);
+  // `?build=` comparison: the count shows what the local build would leave (issue #150).
+  const delta = useBuild((b) => b.build.delta);
+  const parts = server === null ? null : effectiveParts(server, delta);
   const fx = useStore((s) => s.chipFx);
   if (parts === null) return null;
   const chip = partsChip(parts);
