@@ -236,7 +236,7 @@ describe('createQualityLoop, frame-time target and locks (011 C)', () => {
     runTo(WARMUP_MS, 120);
     expect(state()?.frameMs).toBeCloseTo(1000 / 120, 6);
     expect(decisions[0]).toBe('target T 8.3 ms (120 Hz)');
-    // The 2 s median turns to the 60 fps side ~1.3 s after the switch, then the 3 s hold.
+    // The 2 s window's trimmed mean turns to the 60 fps side partway into it, then the 3 s hold.
     runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 3000, 60);
     expect(useQuality.getState().stage).toBeGreaterThan(0);
   });
@@ -320,6 +320,7 @@ describe('createQualityLoop, one-off hitches and sustained slowness on desktop (
     });
     let next = SAMPLE_MS;
     let hitched = false;
+    let maxStage = 0;
     while (clock < until) {
       let dt = typeof frameMs === 'number' ? frameMs : frameMs(useQuality.getState().stage);
       if (hitchMs !== null && !hitched && clock + dt >= 20000) {
@@ -333,11 +334,15 @@ describe('createQualityLoop, one-off hitches and sustained slowness on desktop (
         const save = clock;
         clock = next;
         loop.tick();
+        maxStage = Math.max(maxStage, useQuality.getState().stage);
         clock = save;
         next += SAMPLE_MS;
       }
     }
-    return { stage: useQuality.getState().stage, locks: (state as QualityState | null)?.locks ?? [] };
+    const result = { stage: useQuality.getState().stage, locks: (state as QualityState | null)?.locks ?? [] };
+    return Object.defineProperty(result, 'maxStage', { value: maxStage, enumerable: false }) as typeof result & {
+      readonly maxStage: number;
+    };
   }
 
   it.each([200, 300, 500])('a single %d ms hitch at 60 fps drops nothing and locks nothing', (ms) => {
@@ -349,5 +354,21 @@ describe('createQualityLoop, one-off hitches and sustained slowness on desktop (
     expect(slow.stage).toBeGreaterThan(0);
     expect(slow.locks.map((l) => l.stage)).toContain(0);
     expect(hitchRun(null, 1000 / 55.7, 60000)).toEqual({ stage: 0, locks: [] });
+  });
+
+  /** 16.7 / 33.3 ms frames only (vsync quantization), `pct` % at 33 ms spread evenly. */
+  const quantizedFrames = (pct: number) => {
+    let i = 0;
+    return () => {
+      i += 1;
+      return Math.floor((i * pct) / 100) > Math.floor(((i - 1) * pct) / 100) ? 1000 / 30 : 1000 / 60;
+    };
+  };
+  it.each([20, 30, 45])('vsync-quantized frames with %d percent at 33 ms drop a stage', (pct) => {
+    // The drop is tried (then undone and floored: the frames stay quantized whatever the stage).
+    expect(hitchRun(null, quantizedFrames(pct), 30000).maxStage).toBeGreaterThan(0);
+  });
+  it('vsync-quantized frames with 10 % at 33 ms hold (all trimmed)', () => {
+    expect(hitchRun(null, quantizedFrames(10), 60000)).toEqual({ stage: 0, locks: [] });
   });
 });

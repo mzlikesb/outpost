@@ -11,6 +11,7 @@ import {
   UP_HOLD_MS,
   WARMUP_MS,
   BASE_FRAME_MS,
+  DESKTOP_TRIM,
   REFRESH_SHARE,
   REFRESH_TOLERANCE,
   RefreshTally,
@@ -998,8 +999,8 @@ describe('stepQuality: tab hidden and shown again (R5)', () => {
   });
 });
 
-describe('stepQuality: desktop judges slowness by the median frame (QA #145)', () => {
-  /** Samples with a mean (`fps`) and a median (`slowFps`). */
+describe('stepQuality: desktop judges slowness by slowFps (the trimmed mean, QA #145)', () => {
+  /** Samples with a mean (`fps`) and a trimmed mean (`slowFps`). */
   function runMedian(
     start: QualityState,
     from: number,
@@ -1076,29 +1077,60 @@ describe('stepQuality: mobile has no dpr locks (plan C.2, QA #145)', () => {
   });
 });
 
-describe('FpsMeter.medianFps', () => {
-  it('is null when empty', () => {
-    expect(new FpsMeter().medianFps(2)).toBeNull();
+describe('FpsMeter.trimmedFps (desktop slowness, QA #145)', () => {
+  /** Pushes `short` 60 Hz and `long` 30 Hz intervals spread evenly (16.7 / 33.3 ms vsync quantization). */
+  function quantized(short: number, long: number): FpsMeter {
+    const m = new FpsMeter();
+    const total = short + long;
+    let placed = 0;
+    for (let i = 0; i < total; i++) {
+      const wantLong = Math.floor(((i + 1) * long) / total);
+      if (wantLong > placed) {
+        m.push(1 / 30);
+        placed += 1;
+      } else m.push(1 / 60);
+    }
+    return m;
+  }
+
+  it('the trim is 10 %', () => {
+    expect(DESKTOP_TRIM).toBe(0.1);
   });
-  it('one long frame among on-time frames leaves the median at the on-time rate', () => {
+  it('is null when empty', () => {
+    expect(new FpsMeter().trimmedFps(2)).toBeNull();
+  });
+  it('one long frame among on-time frames is trimmed away (200, 300, 500 ms)', () => {
     for (const hitch of [0.2, 0.3, 0.5]) {
       const m = new FpsMeter();
       for (let i = 0; i < 100; i++) m.push(1 / 60);
       m.push(hitch);
       for (let i = 0; i < 20; i++) m.push(1 / 60);
-      expect(m.medianFps(2)).toBeCloseTo(60, 6);
+      expect(m.trimmedFps(2)).toBeCloseTo(60, 6);
       expect(m.average(2)).toBeLessThan(55.6);
     }
   });
-  it('steady frames give their rate; covers the same frames as the mean', () => {
+  it('steady frames give their rate', () => {
     const m = new FpsMeter();
     for (let i = 0; i < 200; i++) m.push(1 / 55);
-    expect(m.medianFps(2)).toBeCloseTo(55, 6);
+    expect(m.trimmedFps(2)).toBeCloseTo(55, 6);
   });
-  it('an even count takes the middle two', () => {
-    const m = new FpsMeter();
-    m.push(0.01);
-    m.push(0.02);
-    expect(m.medianFps(1)).toBeCloseTo(1 / 0.015, 6);
+  it('trim boundary: exactly 10 % long frames are all cut; one more stays in the mean', () => {
+    // 100 frames in the window (a window long enough to take them all).
+    expect(quantized(90, 10).trimmedFps(100)).toBeCloseTo(60, 6);
+    const over = quantized(89, 11).trimmedFps(100);
+    expect(over).toBeCloseTo(90 / (89 / 60 + 1 / 30), 6);
+    expect(over).toBeLessThan(60);
+  });
+  it('vsync quantization: the slow line falls between 17 % and 18 % of 33 ms frames', () => {
+    // Trimmed mean at 60 Hz T: kept 90 of 100; slow under ~55.6 fps (18 ms).
+    const slowLine = thresholdsFor('desktop', BASE_FRAME_MS).down;
+    expect(quantized(83, 17).trimmedFps(100)).toBeGreaterThan(slowLine);
+    expect(quantized(82, 18).trimmedFps(100)).toBeLessThan(slowLine);
+  });
+  it('20, 30 and 45 % of 33 ms frames read as slow (the median would say 60)', () => {
+    const slowLine = thresholdsFor('desktop', BASE_FRAME_MS).down;
+    for (const pct of [20, 30, 45]) {
+      expect(quantized(100 - pct, pct).trimmedFps(100)).toBeLessThan(slowLine);
+    }
   });
 });
