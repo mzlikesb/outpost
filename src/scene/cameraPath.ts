@@ -4,6 +4,7 @@
  * "face this way" into the nearest equivalent angle. Pure math, so it is unit tested.
  */
 import type { BaseModuleId } from '../modules';
+import { FRAME_VARIANT, PORTRAIT_TWEAK, type FrameVariant } from './frameVariant';
 import { cameraPosition, fitDistance, liftedFit, portraitMix, type Vec3 } from './framing';
 import {
   FLOOR_RING_POINTS,
@@ -50,9 +51,10 @@ const PORTRAIT_DIR_Y = 15;
  * The overview direction (camera offset from the target) turned to face `azimuth`, keeping its height
  * angle. `portrait` (`framing.portraitMix`) blends towards the steeper portrait angle.
  */
-export function overviewDirAt(azimuth: number, portrait = 0): Vec3 {
+export function overviewDirAt(azimuth: number, portrait = 0, variant: FrameVariant = FRAME_VARIANT): Vec3 {
   const h = Math.hypot(OVERVIEW_DIR.x, OVERVIEW_DIR.z);
-  const y = OVERVIEW_DIR.y + (PORTRAIT_DIR_Y - OVERVIEW_DIR.y) * portrait;
+  const portraitY = variant === 'now' ? PORTRAIT_DIR_Y : PORTRAIT_TWEAK[variant].dirY;
+  const y = OVERVIEW_DIR.y + (portraitY - OVERVIEW_DIR.y) * portrait;
   return { x: Math.sin(azimuth) * h, y, z: Math.cos(azimuth) * h };
 }
 
@@ -71,9 +73,16 @@ export interface OverviewPose {
  * the base down onto the bottom UI line (fault rings included), so the empty floor under it shrinks
  * and the spare height goes to the sky. Between 0.8 and 1.0 the two are blended.
  */
-export function overviewPose(azimuth: number, fovDeg: number, width: number, height: number): OverviewPose {
+export function overviewPose(
+  azimuth: number,
+  fovDeg: number,
+  width: number,
+  height: number,
+  variant: FrameVariant = FRAME_VARIANT,
+): OverviewPose {
   const t = portraitMix(width / height);
-  const dir = overviewDirAt(azimuth, t);
+  const dir = overviewDirAt(azimuth, t, variant);
+  const tweak = PORTRAIT_TWEAK[variant];
   const base = { target: OVERVIEW_TARGET, dir, fovDeg, width, height };
   const land = fitDistance({ ...base, margin: OVERVIEW_MARGIN }, OVERVIEW_POINTS);
   if (t === 0) return { fov: fovDeg, dir, distance: land, lift: 0 };
@@ -83,7 +92,8 @@ export function overviewPose(azimuth: number, fovDeg: number, width: number, hei
     bottom: OVERVIEW_BOTTOM_UI,
   };
   const port = liftedFit({ ...base, margin }, [...OVERVIEW_POINTS, ...LABEL_POINTS], FLOOR_RING_POINTS);
-  return { fov: fovDeg, dir, distance: land + (port.distance - land) * t, lift: port.lift * t };
+  const pd = port.distance * tweak.distance;
+  return { fov: fovDeg, dir, distance: land + (pd - land) * t, lift: port.lift * tweak.lift * t };
 }
 
 /** The azimuth of the first screen: the fixed `OVERVIEW_DIR` direction. */
