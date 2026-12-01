@@ -1,10 +1,11 @@
 import { Environment } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
-import { Suspense, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import type { AmbientLight, DirectionalLight } from 'three';
 import { daylight } from './blackout';
 import { EmergencyLight } from './EmergencyLight';
 import { SceneErrorBoundary } from './ErrorBoundary';
+import { usePerfTools } from './perfTools';
 import { SHADOW_MAP_SIZE } from './quality';
 import { getTier } from './qualityStore';
 
@@ -19,13 +20,24 @@ const DIRECTIONAL_NO_ENV = 3.2;
  * If the HDRI cannot load, its boundary raises the direct lights instead of failing the scene.
  */
 export function Lighting() {
-  // Fixed by the device tier for the session: changing it would rebuild the shadow map.
-  const shadowSize = SHADOW_MAP_SIZE[getTier()];
+  // Fixed by the device tier for the session: changing it would rebuild the shadow map. Only the
+  // `?perf` tools change it (and the shadow switch); their defaults are this.
+  const perfSize = usePerfTools((s) => s.shadowSize);
+  const shadowOn = usePerfTools((s) => s.shadow);
+  const shadowSize = perfSize ?? SHADOW_MAP_SIZE[getTier()];
   const [envFailed, setEnvFailed] = useState(false);
   const ambient = useRef<AmbientLight>(null);
   const sun = useRef<DirectionalLight>(null);
   const ambientBase = envFailed ? AMBIENT_NO_ENV : AMBIENT;
   const sunBase = envFailed ? DIRECTIONAL_NO_ENV : DIRECTIONAL;
+
+  // A new size needs a new shadow map: three keeps the old target until it is dropped.
+  useEffect(() => {
+    const shadow = sun.current?.shadow;
+    if (!shadow?.map || shadow.map.width === shadowSize) return;
+    shadow.map.dispose();
+    shadow.map = null;
+  }, [shadowSize]);
 
   // The blackout fade (`daylight`) is stepped by `SceneTone`, mounted before this, so the sky and
   // the fog dim with the lights in the same frame (008 A.3).
@@ -46,7 +58,7 @@ export function Lighting() {
         ref={sun}
         position={[10, 16, 8]}
         intensity={sunBase}
-        castShadow
+        castShadow={shadowOn}
         shadow-mapSize={[shadowSize, shadowSize]}
         shadow-camera-left={-16}
         shadow-camera-right={16}

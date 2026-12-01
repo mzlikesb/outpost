@@ -36,6 +36,33 @@
     monospace;
   white-space: pre;
   pointer-events: none;
+  max-width: min(92vw, 340px);
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.perf-hud[data-open='true'] {
+  /* So the open panel can scroll on a short phone; folded, it lets taps through to the scene. */
+  pointer-events: auto;
+}
+
+.perf-hud-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  white-space: normal;
+}
+
+.perf-hud-label {
+  min-width: 48px;
+  opacity: 0.7;
+}
+
+.perf-hud-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .perf-hud-toggle {

@@ -13,6 +13,7 @@ import { Module } from './Module';
 import { PartPiece } from './PartPiece';
 import { PresenceLights } from './PresenceLights';
 import { PERF_ENABLED } from './perf';
+import { effectiveDpr, usePerfTools } from './perfTools';
 import { PerfHud } from './PerfHud';
 import { PostLayer } from './PostLayer';
 import { QualityController } from './QualityController';
@@ -35,7 +36,9 @@ import { useReducedMotion } from './useReducedMotion';
 export function BaseCanvas() {
   const down = useRef({ x: 0, y: 0 });
   // The prop, not `setDpr`: a re-render of `Canvas` resets dpr to whatever the prop says.
-  const dpr = useQuality((s) => s.dpr);
+  const ladderDpr = useQuality((s) => s.dpr);
+  // Without `?perf` the store keeps its defaults, so this is the ladder's dpr.
+  const dpr = usePerfTools((s) => effectiveDpr(s.ladderOff, s.dprOverride, ladderDpr));
   const reducedMotion = useReducedMotion();
   return (
     <div className="sky-root">
