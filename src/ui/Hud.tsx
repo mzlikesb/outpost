@@ -16,9 +16,9 @@ import {
 } from './view';
 
 /**
- * One block at the top (plan 006 C.18-C.19): blackout banner, the tappable HUD (uptime and the
- * `기록` cue, repairs and people, last repair), the healthy or fault-count line and the update
- * banner. Stacked in a single column so they never cover the module badges below. Three lines at
+ * One block at the top (plan 006 C.18-C.19): the tappable HUD (uptime and the `기록` cue, repairs
+ * and people, last repair), then the blackout banner, the healthy or fault-count line and the update
+ * banner, all under the HUD so it keeps its place. Stacked in a single column so they never cover the module badges below. Three lines at
  * most on a 390 px phone: every ` · ` part is laid out unbroken (playtest #47: `0회` and `1분 전`
  * fell onto lines of their own). Until the scene and the base are in, only the loading screen
  * speaks (it said `기지 정상` under `기지를 불러오는 중…`).
@@ -43,11 +43,6 @@ export function Hud() {
   const shown = ready && hasBase;
   return (
     <div className="hud-wrap">
-      {shown && banner && (
-        <p className="banner banner-blackout" role="status">
-          {banner}
-        </p>
-      )}
       {shown && (
         <button
           type="button"
@@ -77,6 +72,12 @@ export function Hud() {
           </span>
           <LastRepair />
         </button>
+      )}
+      {/* Always under the HUD, like the fault line: the HUD never jumps when a blackout starts or ends (#144). */}
+      {shown && banner && (
+        <p className="banner banner-blackout" role="status">
+          {banner}
+        </p>
       )}
       {shown && status && <p className={faultCount > 0 ? 'healthy faults' : 'healthy'}>{status}</p>}
       {update && (

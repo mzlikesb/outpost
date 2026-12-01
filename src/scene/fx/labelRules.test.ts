@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { MODULE_IDS, type Fault, type ModuleId } from '../../../shared/protocol';
-import { badgeText, dotText, holdingModules, INTRO_MS, labelPlan, type LabelInput } from './labelRules';
+import {
+  badgeShowsReading,
+  badgeText,
+  dotText,
+  holdingModules,
+  INTRO_MS,
+  labelPlan,
+  type LabelInput,
+} from './labelRules';
 
 const T = 1_800_000_000_000;
 const f = (moduleId: ModuleId, age: number): Fault => ({ id: `f-${moduleId}`, moduleId, createdAt: T - age });
@@ -149,6 +157,31 @@ describe('badgeText', () => {
     expect(badgeText('oxygen', { othersHolding: true, panelOpen: false })).toBe('⚠ 산소 탱크 고장 · 누군가 고치는 중');
   });
 
+  it('with an empty store it says a part is needed, not "tap to repair" (#138)', () => {
+    expect(badgeText('generator', { othersHolding: false, panelOpen: false, parts: 0 })).toBe(
+      '⚠ 발전기 고장 · 부품 필요',
+    );
+  });
+
+  it('one part or more (or not known yet) keeps `눌러서 수리`: the edge is 0 | 1', () => {
+    expect(badgeText('generator', { othersHolding: false, panelOpen: false, parts: 1 })).toBe(
+      '⚠ 발전기 고장 · 눌러서 수리',
+    );
+    expect(badgeText('generator', { othersHolding: false, panelOpen: false, parts: 5 })).toBe(
+      '⚠ 발전기 고장 · 눌러서 수리',
+    );
+    expect(badgeText('generator', { othersHolding: false, panelOpen: false, parts: undefined })).toBe(
+      '⚠ 발전기 고장 · 눌러서 수리',
+    );
+  });
+
+  it('someone repairing it and the open panel still win over the part note', () => {
+    expect(badgeText('oxygen', { othersHolding: true, panelOpen: false, parts: 0 })).toBe(
+      '⚠ 산소 탱크 고장 · 누군가 고치는 중',
+    );
+    expect(badgeText('oxygen', { othersHolding: false, panelOpen: true, parts: 0 })).toBe('⚠ 산소 탱크 고장');
+  });
+
   it('drops the call to action while its panel is open (the panel button says how)', () => {
     expect(badgeText('oxygen', { othersHolding: false, panelOpen: true })).toBe('⚠ 산소 탱크 고장');
     expect(badgeText('oxygen', { othersHolding: true, panelOpen: true })).toBe('⚠ 산소 탱크 고장 · 누군가 고치는 중');
@@ -159,5 +192,17 @@ describe('dotText', () => {
   it('names the module next to the mark, so a dot says which one is broken', () => {
     expect(dotText('habitat')).toBe('⚠ 거주 돔');
     expect(dotText('comms')).toBe('⚠ 통신탑');
+  });
+});
+
+describe('badgeShowsReading (#144)', () => {
+  it('the sensor line only when this is the one broken module; with several, a one-line card that covers less', () => {
+    expect(badgeShowsReading(1)).toBe(true);
+    expect(badgeShowsReading(2)).toBe(false);
+    expect(badgeShowsReading(5)).toBe(false);
+  });
+
+  it('no faults at all is not a reason to hide it either (nothing to draw anyway)', () => {
+    expect(badgeShowsReading(0)).toBe(true);
   });
 });

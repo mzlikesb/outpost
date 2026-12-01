@@ -170,7 +170,9 @@ export function PartPiece() {
     const slot = partSlot(now);
     const time = clock.elapsedTime;
     const a = anim.current;
-    if (slot !== a.slot) {
+    // The tag's `Html` placed itself before this frame moved the group: hold it back one frame (`partTagVisible`).
+    const moved = slot !== a.slot;
+    if (moved) {
       a.slot = slot;
       a.dropAt = time;
       a.suckAt = -1;
@@ -213,7 +215,7 @@ export function PartPiece() {
     b.position.y = y;
     b.visible = sucking || blinkOn(now);
     // The tag goes with the nut, blink included; written to the DOM only when that changes.
-    setTag(partTagVisible(shown, b.visible));
+    setTag(partTagVisible(shown, b.visible, !moved));
     b.scale.setScalar(scale);
     b.rotation.y += delta * SPIN;
     // The mark stays on the ground; it is there once the piece has landed.
