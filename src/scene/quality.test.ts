@@ -1117,24 +1117,50 @@ describe('FpsMeter.clampedFps (desktop slowness, QA #145)', () => {
     expect(over.average(2)).toBeLessThan(29.2);
   });
   it('steady frames give their rate: 54 fps is slow, 56.1 is not', () => {
-    const at = (fps: number) => {
+    const rate = (fps: number) => {
       const m = new FpsMeter();
       for (let i = 0; i < 200; i++) m.push(1 / fps);
       return m.clampedFps(2, CAP) ?? 0;
     };
-    expect(at(54)).toBeCloseTo(54, 6);
-    expect(at(54)).toBeLessThan(slowLine);
-    expect(at(56.1)).toBeGreaterThan(slowLine);
+    expect(rate(54)).toBeCloseTo(54, 6);
+    expect(rate(54)).toBeLessThan(slowLine);
+    expect(rate(56.1)).toBeGreaterThan(slowLine);
   });
-  it('vsync quantization: 33 ms frames all count; the slow line is at 8 % (60 / 1.08), checked at 7.9 % and 8.1 %', () => {
-    // 1000 frames in the window (a window long enough to take them all).
-    expect(quantized(921, 79).clampedFps(100, CAP)).toBeGreaterThan(slowLine);
-    expect(quantized(919, 81).clampedFps(100, CAP)).toBeLessThan(slowLine);
-    expect(quantized(919, 81).clampedFps(100, CAP)).toBeCloseTo(60 / 1.081, 6);
+  it('vsync quantization: 33 ms frames all count; the slow line is at 8 % (60 / 1.08), checked at 7.8 % and 8.2 %', () => {
+    // 500 frames (within the meter's 512) in a window long enough to take them all.
+    expect(quantized(461, 39).clampedFps(100, CAP)).toBeGreaterThan(slowLine);
+    expect(quantized(459, 41).clampedFps(100, CAP)).toBeLessThan(slowLine);
+    expect(quantized(459, 41).clampedFps(100, CAP)).toBeCloseTo(60 / 1.082, 6);
   });
   it('10, 20, 30 and 45 % of 33 ms frames read as slow (a median or a 10 % trim would not)', () => {
     for (const pct of [10, 20, 30, 45]) {
       expect(quantized(100 - pct, pct).clampedFps(100, CAP)).toBeLessThan(slowLine);
     }
+  });
+});
+
+describe('stepQuality: desktop drop effect with clamped slowFps (QA #145)', () => {
+  /** Stage 0 slow; lower stages at `after` (mean) / `afterSlow` (clamped). Below 30 fps the clamp reads 30. */
+  function effect(before: number, beforeSlow: number, after: number, afterSlow: number) {
+    let state = ready();
+    for (let t = T0; t < T0 + 7000; t += SAMPLE_MS) {
+      const top = state.stage === 0;
+      state = stepQuality(
+        state,
+        { type: 'sample', t, fps: top ? before : after, slowFps: top ? beforeSlow : afterSlow, pixels: 1e6 },
+        FULL,
+        'desktop',
+      );
+    }
+    return state;
+  }
+  it('under 30 fps (clamped to 30 both ways) the mean gain still counts: 20 -> 28 kept, 20 -> 21.9 undone', () => {
+    expect(effect(20, 30, 28, 30)).toMatchObject({ floor: null });
+    expect(effect(20, 30, 28, 30).stage).toBeGreaterThan(0);
+    expect(effect(20, 30, 21.9, 30)).toMatchObject({ stage: 0, floor: { stage: 0 } });
+  });
+  it('near the cap the clamped rate reaching the slow line counts even if a hitch pulls the mean down', () => {
+    expect(effect(52, 52, 48, 55.6)).toMatchObject({ stage: 1, floor: null });
+    expect(effect(52, 52, 48, 55.5)).toMatchObject({ stage: 0, floor: { stage: 0 } });
   });
 });

@@ -171,7 +171,8 @@ describe('createQualityLoop, ?perf hooks', () => {
     const { runTo, decisions } = perfSetup({ on: false });
     runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
     // dpr 1 in the test env: stages 0, 3, 4. T is decided (and logged) once the warmup ends.
-    expect(decisions).toEqual(['target T 16.7 ms (60 Hz)', 'drop 0→3 fps 10<55.6']);
+    // 100 ms frames count as 2T (33 ms) in the clamped rate; the mean is shown beside it.
+    expect(decisions).toEqual(['target T 16.7 ms (60 Hz)', 'drop 0→3 fps 30<55.6 (mean 10)']);
   });
 
   it('a paused ladder samples nothing and decides nothing, then starts clean', () => {
