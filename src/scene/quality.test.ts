@@ -1001,32 +1001,25 @@ describe('stepQuality: tab hidden and shown again (R5)', () => {
 
 describe('stepQuality: desktop judges slowness by slowFps (the trimmed mean, QA #145)', () => {
   /** Samples with a mean (`fps`) and a trimmed mean (`slowFps`). */
-  function runMedian(
-    start: QualityState,
-    from: number,
-    to: number,
-    mean: number,
-    median: number,
-    tier: Tier = 'desktop',
-  ) {
+  function runSlow(start: QualityState, from: number, to: number, mean: number, slow: number, tier: Tier = 'desktop') {
     let state = start;
     const changes: [number, number][] = [];
     for (let t = from; t < to; t += SAMPLE_MS) {
-      const next = stepQuality(state, { type: 'sample', t, fps: mean, slowFps: median, pixels: 1e6 }, FULL, tier);
+      const next = stepQuality(state, { type: 'sample', t, fps: mean, slowFps: slow, pixels: 1e6 }, FULL, tier);
       if (next.stage !== state.stage) changes.push([t, next.stage]);
       state = next;
     }
     return { state, changes };
   }
 
-  it('a low mean from one long frame is not slow when the median frame is on time', () => {
-    expect(runMedian(ready(), T0, T0 + 30000, 45, 60).changes).toEqual([]);
+  it('a low mean from one long frame is not slow when the trimmed mean is on time', () => {
+    expect(runSlow(ready(), T0, T0 + 30000, 45, 60).changes).toEqual([]);
   });
-  it('a slow median drops after the 3 s hold, even when the mean looks fine', () => {
-    expect(runMedian(ready(), T0, T0 + 3100, 60, 55.5).changes).toEqual([[T0 + 3000, 1]]);
+  it('a slow trimmed mean drops after the 3 s hold, even when the mean looks fine', () => {
+    expect(runSlow(ready(), T0, T0 + 3100, 60, 55.5).changes).toEqual([[T0 + 3000, 1]]);
   });
-  it('the effect check also reads the median: a drop whose median reaches the cap is kept and locked', () => {
-    // Slow median 52 at stage 0; after the drop the median is 60 while one hitch keeps the mean at 50.
+  it('the effect check also reads slowFps: a drop whose slowFps reaches the cap is kept and locked', () => {
+    // slowFps 52 at stage 0; after the drop it is 60 while one hitch keeps the mean at 50.
     let state = ready();
     for (let t = T0; t < T0 + 8000; t += SAMPLE_MS) {
       const slow = state.stage === 0;
@@ -1039,9 +1032,9 @@ describe('stepQuality: desktop judges slowness by slowFps (the trimmed mean, QA 
     }
     expect(state).toMatchObject({ stage: 1, floor: null, locks: [{ stage: 0, pixels: 1e6 }] });
   });
-  it('mobile ignores the median and keeps the mean', () => {
-    expect(runMedian(ready(), T0, T0 + 2100, 20, 60, 'mobile').changes).toEqual([[T0 + 2000, 1]]);
-    expect(runMedian(ready(), T0, T0 + 30000, 40, 10, 'mobile').changes).toEqual([]);
+  it('mobile ignores slowFps and keeps the mean', () => {
+    expect(runSlow(ready(), T0, T0 + 2100, 20, 60, 'mobile').changes).toEqual([[T0 + 2000, 1]]);
+    expect(runSlow(ready(), T0, T0 + 30000, 40, 10, 'mobile').changes).toEqual([]);
   });
 });
 
@@ -1127,7 +1120,7 @@ describe('FpsMeter.trimmedFps (desktop slowness, QA #145)', () => {
     expect(quantized(83, 17).trimmedFps(100)).toBeGreaterThan(slowLine);
     expect(quantized(82, 18).trimmedFps(100)).toBeLessThan(slowLine);
   });
-  it('20, 30 and 45 % of 33 ms frames read as slow (the median would say 60)', () => {
+  it('20, 30 and 45 % of 33 ms frames read as slow (a median would say 60)', () => {
     const slowLine = thresholdsFor('desktop', BASE_FRAME_MS).down;
     for (const pct of [20, 30, 45]) {
       expect(quantized(100 - pct, pct).trimmedFps(100)).toBeLessThan(slowLine);
