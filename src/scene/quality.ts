@@ -11,8 +11,8 @@
  * Criteria are frame times, not fixed fps (plan 011 C). Desktop judges against the display's own
  * refresh period T (found once at the end of the warmup, `RefreshTally`); mobile keeps fixed fps.
  * On desktop, a dpr stage that was dropped for speed and kept stays locked until the render pixels
- * shrink (mobile has no locks), and slowness is read from the median frame, so one long frame
- * neither drops a stage nor locks it.
+ * shrink (mobile has no locks), and slowness is read from the trimmed mean (the longest frames
+ * left out), so one long frame neither drops a stage nor locks it.
  */
 
 export type Tier = 'desktop' | 'mobile';
@@ -90,6 +90,12 @@ export function levelOf(ladder: Ladder, stage: number): QualityLevel {
 
 // --- FPS meter -----------------------------------------------------------------------------
 
+/**
+ * Desktop slowness drops this share of the window's longest frame intervals before averaging. A lone
+ * stall falls out; a saturated run where 33 ms frames are frequent (vsync) stays in.
+ */
+export const DESKTOP_TRIM = 0.1;
+
 /** Room for 2 s at 240 Hz. */
 const METER_CAPACITY = 512;
 /** A single gap longer than this is a stall (tab switch, debugger), not a frame. */
@@ -98,7 +104,7 @@ const MAX_DELTA = 1;
 /** Frame deltas (seconds) in a preallocated ring buffer. `push` never allocates. */
 export class FpsMeter {
   private readonly deltas = new Float64Array(METER_CAPACITY);
-  /** Scratch for `medianFps`'s sort, so the 0.5 s sampling allocates nothing. */
+  /** Scratch for `trimmedFps`'s sort, so the 0.5 s sampling allocates nothing. */
   private readonly scratch = new Float64Array(METER_CAPACITY);
   private head = 0;
   private count = 0;
@@ -136,10 +142,12 @@ export class FpsMeter {
   }
 
   /**
-   * FPS of the median frame interval over the same frames as `average(windowSec)`; null with no
-   * frames. One long frame (a shader compile, a GC pause) moves the mean but not the median.
+   * FPS of the trimmed mean over the same frames as `average(windowSec)`: the longest
+   * `DESKTOP_TRIM` share of the intervals is left out and the rest averaged; null with no frames.
+   * A lone hitch (a shader compile, a GC pause) drops out, while a steady run of vsync-quantized
+   * long frames stays in.
    */
-  medianFps(windowSec: number): number | null {
+  trimmedFps(windowSec: number): number | null {
     let sum = 0;
     let n = 0;
     let i = this.head;
@@ -152,9 +160,10 @@ export class FpsMeter {
     }
     if (n === 0) return null;
     const sorted = this.scratch.subarray(0, n).sort();
-    const mid = n >> 1;
-    const median = n % 2 === 1 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
-    return 1 / median;
+    const kept = n - Math.floor(n * DESKTOP_TRIM);
+    let keptSum = 0;
+    for (let k = 0; k < kept; k++) keptSum += sorted[k] ?? 0;
+    return kept / keptSum;
   }
 
   reset(): void {
@@ -318,7 +327,7 @@ export interface QualityState {
 
 export type QualityEvent =
   /**
-   * `fps`: the mean over the window. `slowFps`: its median frame's rate, which desktop uses to judge
+   * `fps`: the mean over the window. `slowFps`: its trimmed-mean rate, which desktop uses to judge
    * slowness and a drop's effect (mobile ignores it). `forced`: the `?perf` toggle's FPS, not a
    * measurement; a drop forced this way is not checked.
    */
@@ -425,7 +434,7 @@ function sample(
 ): QualityState {
   const { t, fps, pixels } = e;
   const forced = e.forced === true;
-  // Desktop judges slowness and a drop's effect by the median frame; mobile keeps the mean.
+  // Desktop judges slowness and a drop's effect by the trimmed mean; mobile keeps the mean.
   const slowFps = tier === 'desktop' ? (e.slowFps ?? fps) : fps;
   if (s.hidden || t < s.ignoreUntil || !Number.isFinite(fps)) return { ...s, ...NO_TIMERS };
 

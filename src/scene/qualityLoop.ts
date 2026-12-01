@@ -107,8 +107,8 @@ export function createQualityLoop({
       const fps = force ? FORCED_FPS : meter.average(WINDOW_SEC);
       if (fps !== null) {
         const px = pixels?.();
-        // Desktop also reports the median frame's rate (what slowness is judged by).
-        const slowFps = getTier() === 'desktop' ? (force ? FORCED_FPS : meter.medianFps(WINDOW_SEC)) : null;
+        // Desktop also reports the trimmed-mean rate (what slowness is judged by).
+        const slowFps = getTier() === 'desktop' ? (force ? FORCED_FPS : meter.trimmedFps(WINDOW_SEC)) : null;
         apply({
           type: 'sample',
           t,
