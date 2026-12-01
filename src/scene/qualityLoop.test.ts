@@ -236,7 +236,8 @@ describe('createQualityLoop, frame-time target and locks (011 C)', () => {
     runTo(WARMUP_MS, 120);
     expect(state()?.frameMs).toBeCloseTo(1000 / 120, 6);
     expect(decisions[0]).toBe('target T 8.3 ms (120 Hz)');
-    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 2 * SAMPLE_MS, 60);
+    // The 2 s median turns to the 60 fps side ~1.3 s after the switch, then the 3 s hold.
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 3000, 60);
     expect(useQuality.getState().stage).toBeGreaterThan(0);
   });
 
@@ -297,7 +298,7 @@ describe('createQualityLoop, frame-time target and locks (011 C)', () => {
 
 describe('createQualityLoop, one-off hitches and sustained slowness on desktop (QA #145)', () => {
   /** 60 fps frames (dpr 2 ladder) with one hitch of `hitchMs` at 20 s; frames pushed in real order. */
-  function hitchRun(hitchMs: number | null, frameMs = 1000 / 60, until = 120000) {
+  function hitchRun(hitchMs: number | null, frameMs: number | ((stage: number) => number) = 1000 / 60, until = 120000) {
     useQuality.getState().setDeviceDpr(2);
     const meter = new FpsMeter();
     const tally = new RefreshTally();
@@ -320,7 +321,7 @@ describe('createQualityLoop, one-off hitches and sustained slowness on desktop (
     let next = SAMPLE_MS;
     let hitched = false;
     while (clock < until) {
-      let dt = frameMs;
+      let dt = typeof frameMs === 'number' ? frameMs : frameMs(useQuality.getState().stage);
       if (hitchMs !== null && !hitched && clock + dt >= 20000) {
         dt = hitchMs;
         hitched = true;
@@ -343,7 +344,8 @@ describe('createQualityLoop, one-off hitches and sustained slowness on desktop (
     expect(hitchRun(ms)).toEqual({ stage: 0, locks: [] });
   });
   it('sustained 55.4 fps (just under 1000 / (T x 1.08)) drops and locks; 55.7 fps holds', () => {
-    const slow = hitchRun(null, 1000 / 55.4, 30000);
+    // Stage 0 runs at 55.4 fps; one stage down reaches 60 (the drop helps, so it is kept and locked).
+    const slow = hitchRun(null, (stage) => (stage === 0 ? 1000 / 55.4 : 1000 / 60), 30000);
     expect(slow.stage).toBeGreaterThan(0);
     expect(slow.locks.map((l) => l.stage)).toContain(0);
     expect(hitchRun(null, 1000 / 55.7, 60000)).toEqual({ stage: 0, locks: [] });
