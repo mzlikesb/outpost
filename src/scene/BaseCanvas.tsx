@@ -78,8 +78,9 @@ export function BaseCanvas() {
         </LabelPlanProvider>
         <PresenceLights />
         <PartPiece />
-        <BuildScene />
         <CameraRig />
+        {/* After the rig: its effects run later, so a build camera pose wins over a selection's. */}
+        <BuildScene />
         {!reducedMotion && <CameraShake />}
         <QualityController />
         <PostLayer />
