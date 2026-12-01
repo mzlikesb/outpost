@@ -157,6 +157,31 @@ describe('badgeText', () => {
     expect(badgeText('oxygen', { othersHolding: true, panelOpen: false })).toBe('⚠ 산소 탱크 고장 · 누군가 고치는 중');
   });
 
+  it('with an empty store it says a part is needed, not "tap to repair" (#138)', () => {
+    expect(badgeText('generator', { othersHolding: false, panelOpen: false, parts: 0 })).toBe(
+      '⚠ 발전기 고장 · 부품 필요',
+    );
+  });
+
+  it('one part or more (or not known yet) keeps `눌러서 수리`: the edge is 0 | 1', () => {
+    expect(badgeText('generator', { othersHolding: false, panelOpen: false, parts: 1 })).toBe(
+      '⚠ 발전기 고장 · 눌러서 수리',
+    );
+    expect(badgeText('generator', { othersHolding: false, panelOpen: false, parts: 5 })).toBe(
+      '⚠ 발전기 고장 · 눌러서 수리',
+    );
+    expect(badgeText('generator', { othersHolding: false, panelOpen: false, parts: undefined })).toBe(
+      '⚠ 발전기 고장 · 눌러서 수리',
+    );
+  });
+
+  it('someone repairing it and the open panel still win over the part note', () => {
+    expect(badgeText('oxygen', { othersHolding: true, panelOpen: false, parts: 0 })).toBe(
+      '⚠ 산소 탱크 고장 · 누군가 고치는 중',
+    );
+    expect(badgeText('oxygen', { othersHolding: false, panelOpen: true, parts: 0 })).toBe('⚠ 산소 탱크 고장');
+  });
+
   it('drops the call to action while its panel is open (the panel button says how)', () => {
     expect(badgeText('oxygen', { othersHolding: false, panelOpen: true })).toBe('⚠ 산소 탱크 고장');
     expect(badgeText('oxygen', { othersHolding: true, panelOpen: true })).toBe('⚠ 산소 탱크 고장 · 누군가 고치는 중');

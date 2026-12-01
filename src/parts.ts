@@ -48,9 +48,13 @@ export function blinkOn(serverNow: number): boolean {
  * Whether the `부품` tag shows: only while the nut itself is drawn. The nut blinks in the last
  * seconds of its slot; the tag used to stay on through the off half, a label on bare ground with no
  * nut or ring under it (neon on #124). `bodyVisible` is the nut's own visibility this frame.
+ * `placed` is false on the frame the piece moved to a new slot's spot: the tag (a drei `Html`) is
+ * positioned by its own frame callback, which runs before the piece writes the new spot, so it
+ * would show one frame at the previous slot's spot, far from the nut (#143, the tag over bare
+ * ground in the #153 snapshot). A slow phone made that frame long.
  */
-export function partTagVisible(shown: boolean, bodyVisible: boolean): boolean {
-  return shown && bodyVisible;
+export function partTagVisible(shown: boolean, bodyVisible: boolean, placed: boolean): boolean {
+  return shown && bodyVisible && placed;
 }
 
 export type PickupEvent =

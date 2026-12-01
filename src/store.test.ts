@@ -597,6 +597,32 @@ describe('pingNextPiece (a tap where a piece just was)', () => {
   });
 });
 
+describe('a part of mine arrives (#143)', () => {
+  const slot = partSlot(T);
+  const parts = (count: number, mine: boolean) =>
+    s().receive({ type: 'parts', version: 6, count, slot, mine, serverNow: T }, 10, T);
+
+  it('0 to 1 while something is broken: toast the next action', () => {
+    s().receive(snapshot({ parts: 0 }), 0, T);
+    parts(1, true);
+    expect(s().feedback.toast).toMatchObject({ kind: 'got' });
+  });
+
+  it('not for the second part, for someone else, or with nothing broken', () => {
+    s().receive(snapshot({ parts: 1 }), 0, T);
+    parts(2, true);
+    expect(s().feedback.toast).toBeNull();
+    useStore.setState({ sync: initialSync });
+    s().receive(snapshot({ parts: 0 }), 0, T);
+    parts(1, false);
+    expect(s().feedback.toast).toBeNull();
+    useStore.setState({ sync: initialSync });
+    s().receive(snapshot({ parts: 0, faults: [] }), 0, T);
+    parts(1, true);
+    expect(s().feedback.toast).toBeNull();
+  });
+});
+
 describe('pieceTaken (009-2 playtest 3)', () => {
   it('toasts 다른 사람이 먼저 주웠어요; a pick-up given back after its timeout toasts nothing', () => {
     s().receive(snapshot({ parts: 0 }), 0, T);

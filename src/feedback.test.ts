@@ -7,6 +7,7 @@ import {
   effectsFor,
   hintVisible,
   initialFeedback,
+  gotPartFollowUp,
   reduceFeedback,
   toastNote,
   toastText,
@@ -33,7 +34,8 @@ describe('toastText', () => {
     expect(toastText({ kind: 'other', moduleId: 'greenhouse', part: true })).toBe(
       '누군가 기지 창고의 부품 1개로 온실을 고쳤어요',
     );
-    expect(toastText({ kind: 'taken', moduleId: null })).toBe('다른 사람이 먼저 주웠어요');
+    expect(toastText({ kind: 'taken', moduleId: null })).toBe('누군가 먼저 주웠어요 · 기지 창고 +1');
+    expect(toastText({ kind: 'got', moduleId: null })).toBe('부품을 얻었어요 · 고장 난 모듈을 눌러 고쳐요');
     expect(toastText({ kind: 'mine', moduleId: 'greenhouse', part: true })).toBe('내가 고쳤어요 +1');
     expect(toastText({ kind: 'fault', moduleId: 'oxygen' })).toBe('산소 탱크가 고장 났어요');
     expect(toastText({ kind: 'fault', moduleId: 'comms' })).toBe('통신탑이 고장 났어요');
@@ -152,6 +154,24 @@ describe('a repair that used a part (009-2 playtest)', () => {
     expect(used.toast).toMatchObject({ kind: 'other', part: true });
     const old = reduceFeedback(initialFeedback, { type: 'repaired', outcome: 'other', moduleId: 'greenhouse', now: 0 });
     expect(old.toast?.part).toBe(false);
+  });
+});
+
+describe('got (#143: a part in the store, then what to do)', () => {
+  it('toasts the next action with no module', () => {
+    const s = reduceFeedback(initialFeedback, { type: 'got', now: 10 });
+    expect(s.toast).toEqual({ kind: 'got', moduleId: null, until: 10 + TOAST_MS, combo: 0, part: false });
+    expect(toastNote('got')).toBeNull();
+  });
+
+  it('is asked for only when my pick-up took the store from 0 to 1 while something is broken', () => {
+    const ok = { mine: true, before: 0, after: 1, faulted: true };
+    expect(gotPartFollowUp(ok)).toBe(true);
+    expect(gotPartFollowUp({ ...ok, before: 1, after: 2 })).toBe(false);
+    expect(gotPartFollowUp({ ...ok, mine: false })).toBe(false);
+    expect(gotPartFollowUp({ ...ok, faulted: false })).toBe(false);
+    expect(gotPartFollowUp({ ...ok, before: undefined })).toBe(false);
+    expect(gotPartFollowUp({ ...ok, after: 0 })).toBe(false);
   });
 });
 
