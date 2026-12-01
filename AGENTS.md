@@ -52,20 +52,20 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
   → Preview 배포 → 페르소나 플레이테스트(기능 PR부터, 기획 에이전트가 `playtest` 스킬로 실행·이슈화) → 사용자가 Preview를 폰·PC로 확인
   → PR ready → 최종 SHA에 코드 리뷰: Codex(웹) → 사용자
   → 사용자 "리뷰 끝났어" → 반영 → CI 통과
-  → small: 체크·Codex 통과 시 dev로 auto-merge(보호 경로는 사용자 Approve) / large: 사용자 Approve 후 사용자가 dev에 머지
+  → small: 체크·Codex 통과 시 dev로 auto-merge(`.github/`를 건드리면 사용자 Approve) / large: 사용자 Approve 후 사용자가 dev에 머지
   → dev push 시 staging(고정 Preview `dev`) 자동 배포
   → 릴리스 PR(`release/*` → main): 사용자가 Preview 확인 후 Approve·merge commit 머지 → production 자동 배포
 ```
 
 - 작업 PR은 모두 **`dev`**(통합 브랜치)로 간다. `main`에는 릴리스 PR만 간다(아래 "릴리스" 절). 기본 브랜치는 `main` 그대로다
 
-- PR 등급: **small**(CI·pr-check·Codex 리뷰 통과 후 `dev`로 auto-merge, 사용자 Approve 없음. 보호 경로를 건드리면 코드 주인 Approve 필요), **large**(플랜 승인·QA·사용자 Approve 후 사용자가 `dev`에 머지). 등급은 `size:small` / `size:large` 라벨과 PR 본문에 적는다
+- PR 등급: **small**(CI·pr-check·Codex 리뷰 통과 후 `dev`로 auto-merge, 사용자 Approve 없음. `.github/`(보호 경로)를 건드리면 코드 주인 Approve 필요), **large**(플랜 승인·QA·사용자 Approve 후 사용자가 `dev`에 머지). 등급은 `size:small` / `size:large` 라벨과 PR 본문에 적는다
 - **large 기능은 플랜 승인 뒤 구현을 여러 PR로 나눈다.** 플랜 PR은 문서만 머지하고, 플랜에 "구현 PR 나누기" 표(PR별 내용·의존)를 둔다. 구현 PR 하나는 테스트·에셋을 뺀 **코드 diff 약 800줄 이하**를 목표로 하고, 넘으면 본문에 이유를 적는다(#45·#47이 플랜·구현·수정을 한 PR에 담아 리뷰가 어려웠다)
 - **마일스톤에 읽을 상태를 늘리기 전에, 있는 상호작용의 손맛을 먼저 본다**(경험 원칙 4의 제작 쪽 기준). 한 마일스톤에 새로 늘리는 상태 종류는 **2개까지**로 하고, 넘으면 플랜에 이유를 적는다(#47이 센서·가동 시간·정전 배너·기록 패널로 상태 4종을 한 번에 늘려 "숫자의 뜻"·"첫 1분 할 일 없음" 지적을 받았다)
 - **small은 플랜 문서·`tasks.md`·QA 리포트를 생략**하고 `stage:code-review`로 시작한다. 변경 이유와 검증 결과는 PR 본문에 쓴다. 쓰다가 커지면 large로 바꾸고 플랜부터 쓴다
 - PR 머지는 등급과 관계없이 **squash**로 한다(검증용 임시 커밋이 main에 남지 않는다). 예외는 `dev → main` 릴리스 PR과 실수 squash 뒤 `main → dev` 복구 PR로, 둘은 **merge commit**으로 머지한다(플랜 010 C, tasks R1c)
 - 훅(`scripts/hooks/guard-bash.sh`)은 실수 방지 장치다. 같은 사용자 계정을 쓰므로 보안 경계가 아니다. 우회하지 않는다. **훅 규칙은 더 늘리지 않는다**(정규식 파싱의 한계). 진짜 잠금은 서버 쪽(브랜치 보호, Approve 필수)이다
-- 메인 체크아웃 안의 파일은 Write·Edit 도구로도 고칠 수 없다(`scripts/hooks/guard-write.sh`). 하네스 파일(`.claude/`, `scripts/hooks/`, `.github/`, `AGENTS.md`)을 바꾸려면 worktree에서 PR로 바꾸고 사용자 Approve를 받는다(보호 경로, CODEOWNERS). 하네스 변경은 `dev`에 먼저 들어가고, 메인 체크아웃(=`main`)에는 **릴리스가 머지된 뒤에야** 반영된다. 그 사이 훅·스킬은 옛 버전이 돈다
+- 메인 체크아웃 안의 파일은 Write·Edit 도구로도 고칠 수 없다(`scripts/hooks/guard-write.sh`). 하네스 파일(아래 하네스 경로)은 worktree에서 PR로 바꾼다. `.github/`는 그 PR에 사용자 Approve가 필요하고(보호 경로, CODEOWNERS), 나머지 하네스는 릴리스 PR 본문의 "하네스 파일 변경" 목록으로 사용자가 릴리스 Approve 때 확인한다. 하네스 변경은 `dev`에 먼저 들어가고, 메인 체크아웃(=`main`)에는 **릴리스가 머지된 뒤에야** 반영된다. 그 사이 훅·스킬은 옛 버전이 돈다
 - 훅은 명령 문장 전체가 아니라 **해석한 명령 구간**(`&&`·`;`·`|`로 나눈 뒤 앞의 `VAR=값`·괄호를 벗긴 것)만 검사한다. 따옴표 안의 구분자까지 해석하지는 않으므로, 커밋 메시지에 `; GH_TOKEN=x` 같은 글자를 넣으면 막힐 수 있다(그럴 땐 메시지를 파일로 넘긴다)
 - 리뷰는 최대 **3턴**. 3턴을 넘으면 멈추고 사용자를 부른다
 - **비주얼 방향이나 새 상호작용처럼 감각으로 정해야 하는 large 작업은, 플랜을 쓰기 전에 머지하지 않는 비교용 draft PR(쿼리 스위치 등)로 사용자에게 먼저 보여 방향을 정한다**(#98·#99, #109). 결정 뒤 비교 PR은 닫는다
@@ -111,11 +111,11 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
 - 브랜치 보호(main): 필수 체크 `ci`·`pr-check`·`actionlint`(게이트를 만드는 워크플로 파일을 지키는 체크, #75), 필수 상태 `codex-reviewed`, Approve 1개 필수, 새 커밋 시 기존 Approve 해제, 마지막 push도 승인 필요, `enforce_admins` 켬(`--admin` 머지·main 직접 push 거절). 저장소 머지 방식은 squash와 merge commit 허용, rebase 끔(merge commit은 `dev → main` 릴리스 PR과 `main → dev` 복구 PR 전용, 플랜 010 C)
 - 브랜치 보호(dev, 통합 브랜치, 플랜 010 A): PR 필수, 필수 Approve 0, **코드 주인 리뷰 필수**(아래 보호 경로), 새 커밋 시 기존 Approve 해제, 필수 체크 `ci`·`pr-check`·`actionlint`·`codex-reviewed-dev`, `enforce_admins` 켬, 강제 push·삭제 금지, **룰셋으로 머지 방식은 squash만**(`main → dev` 복구 PR 때만 사용자가 잠시 해제, #142·#145에서 merge commit 머지가 두 번 나왔다). 두 브랜치 모두 필수 체크의 출처는 **GitHub Actions 앱**(app_id 15368)으로 묶는다. 쓰기 권한이 있는 계정이 commit status API로 직접 쓴 `success`는 인정되지 않는다(#130). 저장소 변수 `DEV_FLOW`가 `on`이면 `pr-check`가 dev·릴리스 규칙을 적용한다(`scripts/pr-check.sh`)
 - **승인 = 사용자의 GitHub Approve.** 에이전트 계정은 작성자라 자기 PR을 Approve할 수 없다(서버가 막음)
-- small(base `dev`): 에이전트가 PR을 ready로 열면서 `gh pr merge --auto --squash`로 예약한다 → 필수 체크와 `codex-reviewed-dev`가 초록이면 Approve 없이 자동 머지. 보호 경로를 건드린 PR은 코드 주인(사용자) Approve를 기다린다
+- small(base `dev`): 에이전트가 PR을 ready로 열면서 `gh pr merge --auto --squash`로 예약한다 → 필수 체크와 `codex-reviewed-dev`가 초록이면 Approve 없이 자동 머지. `.github/`(보호 경로)를 건드린 PR은 코드 주인(사용자) Approve를 기다린다
 - large(base `dev`): 사용자가 Approve 후 직접 squash 머지. `dev`의 필수 Approve가 0이므로 `pr-check`가 head의 사용자 Approve를 확인한다(tasks 010 R1). 에이전트의 `gh pr merge`는 `--auto`(small만)와 `--disable-auto`만 훅이 허용한다
 - 릴리스(base `main`): 사용자가 Approve 후 직접 **merge commit**으로 머지한다(아래 "릴리스" 절)
 - **`codex-reviewed` 상태(`.github/workflows/codex-gate.yml`)**: PR의 현재 head SHA를 Codex가 리뷰했을 때만 success다(영수증 또는 요약 state가 head와 일치). Approve가 먼저 들어가도 이 상태가 초록이 될 때까지 머지되지 않는다. 문서만 바뀐 PR도 같다. 판정 스크립트는 항상 기본 브랜치 것을 쓴다. 다만 워크플로 정의는 pull_request에서 PR 브랜치 것이 쓰이므로 `.github` 변경은 사용자 Approve로 지킨다. 새 커밋을 push하면 pending으로 돌아가므로 `@codex review`를 다시 요청한다. base가 `dev`인 PR은 같은 판정에 "최신 Codex 리뷰에 지적 없음, 또는 리뷰 뒤 사용자 Approve"를 더한 결과를 **`codex-reviewed-dev`** 상태로 따로 올린다(상태는 SHA 단위라, 같은 head의 다른 base PR이 덮어쓰지 못하게)
-- **Codex가 최종 커밋 리뷰를 마치면 에이전트가 PR에 "Approve·머지 가능" 코멘트를 단다**(사용자 Approve가 필요한 PR: large, 보호 경로를 건드린 small, 릴리스). 사용자는 그 코멘트를 보고 Approve한다(Approve가 Codex보다 먼저 들어가 리뷰 전에 머지된 일이 #8·#11에서 있었다)
+- **Codex가 최종 커밋 리뷰를 마치면 에이전트가 PR에 "Approve·머지 가능" 코멘트를 단다**(사용자 Approve가 필요한 PR: large, `.github/`를 건드린 small, 릴리스). 사용자는 그 코멘트를 보고 Approve한다(Approve가 Codex보다 먼저 들어가 리뷰 전에 머지된 일이 #8·#11에서 있었다)
 - small → large 전환: **auto-merge 예약을 먼저 해제한 뒤** 라벨을 바꾼다(`pr-check`가 large + 예약 켜짐을 실패로 본다)
 - **사용자는 에이전트 PR 브랜치에 직접 push하지 않는다**(웹의 "Update branch"·"Apply suggestion" 포함). 마지막 push가 `mzlikesb`면 아무도 Approve할 수 없게 된다. 실수했으면 에이전트가 브랜치를 다시 push(빈 커밋 등)해 마지막 pusher를 에이전트 계정으로 되돌린다
 - **모든 PR은 에이전트 계정으로 연다.** 사용자가 직접 연 PR은 본인 Approve가 안 되므로, 긴급할 때만 사용자가 **`enforce_admins`만** 잠시 끄고 머지한 뒤 다시 켠다. 브랜치 보호 전체를 끄지 않는다
@@ -123,9 +123,17 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
 
 ### 보호 경로 (CODEOWNERS)
 
-아래 경로를 바꾸는 PR은 코드 주인(`@mzlikesb`) Approve가 있어야 머지된다(`.github/CODEOWNERS`). `dev`는 필수 Approve가 0이라, 하네스·검사·빌드 설정을 small PR로 약하게 만드는 길을 이것으로 막는다. `/`로 시작하는 경로는 저장소 루트 기준이고, `**/`는 어느 폴더에서든 같은 이름이다(하위 폴더의 검사 설정이 상위 설정을 덮는 것을 막는다). 목록과 CODEOWNERS는 `scripts/codeowners.test.sh`가 대조한다. 루트에 새 파일이 생기면 이 목록에 넣거나 테스트의 비보호 목록에 넣는다.
+아래 경로를 바꾸는 PR은 코드 주인(`@mzlikesb`) Approve가 있어야 머지된다(`.github/CODEOWNERS`). `dev`는 필수 Approve가 0인데, `.github/` 워크플로는 **PR 브랜치의 것이 그 PR의 검사로 돌아** small PR이 자기 검사를 약하게 만들 수 있으므로 이것만 막는다. 나머지 하네스(훅·판정 스크립트·스킬·`AGENTS.md`)는 `main` 버전으로 돌아 `dev`에 들어가도 릴리스 전엔 효력이 없고, 릴리스 PR에서 확인한다(아래 하네스 경로). 플랜 010 B의 보호 경로 목록을 줄인 사용자 결정(12/1)이다. 목록과 CODEOWNERS는 `scripts/codeowners.test.sh`가 대조한다.
 
 <!-- protected-paths:start -->
+- `/.github/`
+<!-- protected-paths:end -->
+
+### 하네스 경로
+
+아래 경로를 바꾼 변경은 릴리스 PR 본문의 "하네스 파일 변경"에 목록으로 나오고(`scripts/release-notes.sh`가 릴리스 head의 `.github/harness-paths`로 판정), 사용자가 릴리스 Approve 때 확인한다. 패턴 문법은 CODEOWNERS와 같다. `/`로 시작하는 경로는 저장소 루트 기준이고, `**/`는 어느 폴더에서든 같은 이름이다(하위 폴더의 검사 설정이 상위 설정을 덮는 것도 잡는다). 목록과 `.github/harness-paths`는 `scripts/codeowners.test.sh`가 대조한다. 루트에 새 파일이 생기면 이 목록에 넣거나 테스트의 비하네스 목록에 넣는다.
+
+<!-- harness-paths:start -->
 - `/.github/`
 - `/scripts/`
 - `/AGENTS.md`
@@ -144,7 +152,7 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
 - `**/.oxlintrc*`
 - `**/.prettierrc*`
 - `**/.prettierignore`
-<!-- protected-paths:end -->
+<!-- harness-paths:end -->
 
 ### 에이전트 세션 설정
 
@@ -209,7 +217,7 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
 
 ### 완료 기준 (Definition of Done)
 
-- **small**: CI + pr-check 통과, Codex 리뷰(`codex-reviewed-dev` 초록) → `dev`로 auto-merge. 보호 경로를 건드렸으면 사용자 Approve
+- **small**: CI + pr-check 통과, Codex 리뷰(`codex-reviewed-dev` 초록) → `dev`로 auto-merge. `.github/`(보호 경로)를 건드렸으면 사용자 Approve
 - **large**: 위 + 플랜 승인 + QA 통과 + (플레이 가능한 기능이 있는 PR이면) Preview 확인 + 사용자 Approve·`dev` 머지
 - **production 반영**: 릴리스 PR(Codex 리뷰, 사용자 Preview 확인·Approve·merge commit 머지)
 - 플레이 가능한 기능이 있는 PR은 Preview에서 페르소나 플레이테스트(`scripts/playtest.sh`)를 돌리고, 리포트·시간·토큰을 PR 코멘트로 남긴 뒤 **사용자가 폰·PC로 직접** Preview를 확인한다. large 구현 PR은 머지 전에 이 순서를 거친다: 페르소나 플레이테스트 → neon 아트 크리틱 → 사용자 실기. 같은 결과 폴더로 `scripts/neon-art-critique.sh`(neon 아트/UX 크리틱)를 돌려 PR 코멘트로 남긴다
@@ -265,7 +273,7 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
     --label release --milestone "<마일스톤>" --body-file <scratchpad>/release-body.md
   ```
 
-- **본문**: `scripts/release-notes.sh`가 초안을 만든다. 맨 위 "merge commit으로 머지", 포함된 PR(번호·제목·등급·하네스 여부), 하네스 파일 목록, 릴리스 PR Preview(`pr-N`, 이 릴리스와 같은 코드)와 staging 주소(`dev` 최신), 템플릿 필수 줄(`- 등급: 릴리스`, `- 관련 이슈:`). `- 관련 이슈:`에는 포함된 PR들의 `- 관련 이슈:` 줄에 있던 `Closes`·`Fixes #N`을 모아 `Closes #a, Closes #b`로 적는다(없으면 `없음`). 작업 PR의 Closes는 `dev`(기본 브랜치 아님) 머지로는 이슈를 닫지 않으므로, 릴리스가 `main`에 머지될 때 닫힌다. 라벨은 `release` 하나(`size:*`·`stage:*` 없음), 마일스톤 필수(`pr-check`가 강제)
+- **본문**: `scripts/release-notes.sh`가 초안을 만든다. 맨 위 "merge commit으로 머지", 포함된 PR(번호·제목·등급·하네스 여부), 하네스 파일 목록(하네스 경로 절, 릴리스 head의 `.github/harness-paths`), 릴리스 PR Preview(`pr-N`, 이 릴리스와 같은 코드)와 staging 주소(`dev` 최신), 템플릿 필수 줄(`- 등급: 릴리스`, `- 관련 이슈:`). `- 관련 이슈:`에는 포함된 PR들의 `- 관련 이슈:` 줄에 있던 `Closes`·`Fixes #N`을 모아 `Closes #a, Closes #b`로 적는다(없으면 `없음`). 작업 PR의 Closes는 `dev`(기본 브랜치 아님) 머지로는 이슈를 닫지 않으므로, 릴리스가 `main`에 머지될 때 닫힌다. 라벨은 `release` 하나(`size:*`·`stage:*` 없음), 마일스톤 필수(`pr-check`가 강제)
 - **리뷰**: 릴리스 head로 `@codex review`를 요청한다(`codex-reviewed`). Codex가 끝나면 "Approve·머지 가능" 코멘트를 단다
 - **머지**: 사용자가 릴리스 PR Preview를 폰·PC로 확인하고 Approve한 뒤 **"Create a merge commit"**으로 머지한다. auto-merge는 예약하지 않는다(`pr-check`가 거절). 머지되면 production에 배포되고 릴리스 브랜치는 지운다. 그 뒤 메인 체크아웃을 `git pull --ff-only`한다
 - **릴리스를 고쳐야 하면**: `release/*`에 직접 커밋하지 않는다(`pr-check`의 "head가 `dev`의 조상" 규칙에 걸린다). 수정은 `dev`로 넣고, 새 `release/*`를 다시 잘라 새 릴리스 PR을 연다. 기존 릴리스 PR은 닫는다(tasks 010 R1c)
