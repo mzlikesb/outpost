@@ -21,7 +21,7 @@ export const TOAST_MS = 3000;
 export type RepairOutcome = 'mine' | 'helped' | 'beaten' | 'other';
 
 /** `fault`: a module broke while this tab was open (every `fault` message is live; arrival faults come in the snapshot). */
-export type ToastKind = RepairOutcome | 'fault' | 'taken';
+export type ToastKind = RepairOutcome | 'fault' | 'taken' | 'got';
 
 export interface Toast {
   kind: ToastKind;
@@ -81,6 +81,8 @@ export type FeedbackEvent =
   | { type: 'moduleTapped' }
   /** A tap where someone else had just taken the piece (009-2 playtest 3). */
   | { type: 'taken'; now: number }
+  /** My pick-up put the first part in the store while something is broken (#143): say what to do next. */
+  | { type: 'got'; now: number }
   /** Timer tick; hides an expired toast. */
   | { type: 'tick'; now: number };
 
@@ -89,11 +91,13 @@ export type FeedbackEvent =
  * - helped: `함께 고쳤어요 +1`
  * - beaten: `같이 눌렀는데 다른 사람이 한발 먼저 고쳤어요`
  * - other: `누군가 산소 탱크를 고쳤어요` (module name + 을/를); with `part` `누군가 기지 창고의 부품 1개로 산소 탱크를 고쳤어요`
- * - taken: `다른 사람이 먼저 주웠어요`
+ * - taken: `누군가 먼저 주웠어요 · 기지 창고 +1` (the store is shared, so it grew all the same, #143)
+ * - got: `부품을 얻었어요 · 고장 난 모듈을 눌러 고쳐요`
  * - fault: `온실이 고장 났어요` (module name + 이/가)
  */
 export function toastText(toast: Pick<Toast, 'kind' | 'moduleId'> & { part?: boolean }): string {
-  if (toast.kind === 'taken' || toast.moduleId === null) return '다른 사람이 먼저 주웠어요';
+  if (toast.kind === 'got') return '부품을 얻었어요 · 고장 난 모듈을 눌러 고쳐요';
+  if (toast.kind === 'taken' || toast.moduleId === null) return '누군가 먼저 주웠어요 · 기지 창고 +1';
   const name = moduleName(toast.moduleId);
   switch (toast.kind) {
     case 'mine':
@@ -109,6 +113,16 @@ export function toastText(toast: Pick<Toast, 'kind' | 'moduleId'> & { part?: boo
     case 'fault':
       return `${withSubjectParticle(name)} 고장 났어요`;
   }
+}
+
+/** My pick-up took the store from 0 to 1 while something is broken: the player has a part and a job (#143). */
+export function gotPartFollowUp(ctx: {
+  mine: boolean;
+  before: number | undefined;
+  after: number;
+  faulted: boolean;
+}): boolean {
+  return ctx.mine && ctx.faulted && ctx.before === 0 && ctx.after >= 1;
 }
 
 /** The small second part of a toast: my repair took a part from the store (plan 009 B.6). */
@@ -174,6 +188,8 @@ export function reduceFeedback(state: FeedbackState, event: FeedbackEvent): Feed
       return state.hintDismissed ? state : { ...state, hintDismissed: true };
     case 'taken':
       return { ...state, toast: { kind: 'taken', moduleId: null, until: event.now + TOAST_MS, combo: 0, part: false } };
+    case 'got':
+      return { ...state, toast: { kind: 'got', moduleId: null, until: event.now + TOAST_MS, combo: 0, part: false } };
     case 'tick':
       return state.toast && event.now >= state.toast.until ? { ...state, toast: null } : state;
   }

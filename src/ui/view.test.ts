@@ -180,15 +180,15 @@ describe('lastRepairLine', () => {
   });
 
   it('counts the helpers after whoever made it count (#56)', () => {
-    expect(lastRepairLine(last(true, 1), T + 1000)).toBe('마지막: 나 외 1명 · 산소 탱크 · 방금');
-    expect(lastRepairLine(last(true, 2), T + 1000)).toBe('마지막: 나 외 2명 · 산소 탱크 · 방금');
-    expect(lastRepairLine(last(false, 2), T + 1000)).toBe('마지막: 다른 사람 외 2명 · 산소 탱크 · 방금');
+    expect(lastRepairLine(last(true, 1), T + 1000)).toBe('마지막: 나와 1명이 함께 · 산소 탱크 · 방금');
+    expect(lastRepairLine(last(true, 2), T + 1000)).toBe('마지막: 나와 2명이 함께 · 산소 탱크 · 방금');
+    expect(lastRepairLine(last(false, 2), T + 1000)).toBe('마지막: 다른 사람 3명이 함께 · 산소 탱크 · 방금');
   });
 
-  it('a repair I helped with counts me in: 나 외 N명 (009-2 playtest)', () => {
+  it('a repair I helped with counts me in: 나와 N명이 함께 (009-2 playtest)', () => {
     // helpers counts me; the others are whoever made it count plus the other helpers.
-    expect(lastRepairLine(last(false, 2, 'oxygen', true), T + 1000)).toBe('마지막: 나 외 2명 · 산소 탱크 · 방금');
-    expect(lastRepairLine(last(false, 1, 'oxygen', true), T + 1000)).toBe('마지막: 나 외 1명 · 산소 탱크 · 방금');
+    expect(lastRepairLine(last(false, 2, 'oxygen', true), T + 1000)).toBe('마지막: 나와 2명이 함께 · 산소 탱크 · 방금');
+    expect(lastRepairLine(last(false, 1, 'oxygen', true), T + 1000)).toBe('마지막: 나와 1명이 함께 · 산소 탱크 · 방금');
   });
 
   it('leaves out who when it came from a snapshot', () => {

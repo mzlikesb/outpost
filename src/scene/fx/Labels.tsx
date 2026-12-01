@@ -173,9 +173,10 @@ function BadgeButton({
   panelOpen: boolean;
 }) {
   const reading = useStore((s) => badgeShowsReading(selectFaults(s).length));
+  const parts = useStore((s) => s.sync.base?.parts);
   return (
     <button type="button" className="fx-badge" onClick={(e) => selectModule(e, id)}>
-      <span className="fx-badge-head">{badgeText(id, { othersHolding, panelOpen })}</span>
+      <span className="fx-badge-head">{badgeText(id, { othersHolding, panelOpen, parts })}</span>
       {/* While this module's panel is open it shows the reading itself; two numbers a tick apart disagreed (#80). */}
       {panelOpen || !reading ? null : <BadgeReading id={id} fault={fault} />}
     </button>

@@ -83,12 +83,17 @@ export function holdingModules(faults: readonly Fault[], activity: Readonly<Reco
 /**
  * Big badge text: `⚠ 발전기 고장 · 눌러서 수리` (M2 call to action; the sensor reading is a small
  * second line), `⚠ 산소 탱크 고장 · 누군가 고치는 중` while someone else holds it (no separate
- * label), and just `⚠ 산소 탱크 고장` while its own panel is open (the panel button says how).
+ * label), `⚠ 발전기 고장 · 부품 필요` while the store is empty, and just `⚠ 산소 탱크 고장` while its own panel is open (the panel button says how).
  */
-export function badgeText(id: BaseModuleId, state: { othersHolding: boolean; panelOpen: boolean }): string {
+export function badgeText(
+  id: BaseModuleId,
+  state: { othersHolding: boolean; panelOpen: boolean; parts?: number },
+): string {
   const head = `⚠ ${moduleName(id)} 고장`;
   if (state.othersHolding) return `${head} · 누군가 고치는 중`;
-  return state.panelOpen ? head : `${head} · 눌러서 수리`;
+  if (state.panelOpen) return head;
+  // An empty store cannot repair: say what is missing instead of inviting a tap that ends at a locked button (#138).
+  return state.parts === 0 ? `${head} · 부품 필요` : `${head} · 눌러서 수리`;
 }
 
 /**

@@ -6,7 +6,14 @@
 import { create } from 'zustand';
 import type { ClientMessage, Fault, ModuleId, ServerMessage, SnapshotMessage } from '../shared/protocol';
 import { chromaPulse } from './scene/chroma';
-import { classifyRepaired, initialFeedback, reduceFeedback, type FeedbackEvent, type FeedbackState } from './feedback';
+import {
+  classifyRepaired,
+  gotPartFollowUp,
+  initialFeedback,
+  reduceFeedback,
+  type FeedbackEvent,
+  type FeedbackState,
+} from './feedback';
 import { initialRepairUi, reduceHold, type HoldEvent, type RepairUi } from './hold';
 import { partSlot, PART_SLOT_MS } from '../shared/parts';
 import {
@@ -185,6 +192,12 @@ export const useStore = create<Store>((set, get) => ({
     const before = prev.sync.base?.parts;
     if ((msg.type === 'parts' || msg.type === 'repaired') && before !== undefined && parts !== before) {
       chipFx = { seq: chipFx.seq + 1, delta: parts > before ? 1 : -1, mine: msg.type === 'parts' && msg.mine };
+    }
+    if (
+      msg.type === 'parts' &&
+      gotPartFollowUp({ mine: msg.mine, before, after: parts, faulted: (sync.base?.faults.length ?? 0) > 0 })
+    ) {
+      feedback = reduceFeedback(feedback, { type: 'got', now });
     }
     const rejected =
       msg.type === 'repairRejected' && repair.hold.kind !== 'idle' && repair.hold.faultId === msg.faultId;

@@ -161,14 +161,19 @@ describe('vanishReason (who made the piece go)', () => {
 
 describe('partTagVisible: the tag never outlives the nut', () => {
   it('is on only while the piece is out and its nut is drawn', () => {
-    expect(partTagVisible(true, true)).toBe(true);
-    expect(partTagVisible(true, false)).toBe(false);
-    expect(partTagVisible(false, true)).toBe(false);
-    expect(partTagVisible(false, false)).toBe(false);
+    expect(partTagVisible(true, true, true)).toBe(true);
+    expect(partTagVisible(true, false, true)).toBe(false);
+    expect(partTagVisible(false, true, true)).toBe(false);
+    expect(partTagVisible(false, false, true)).toBe(false);
+  });
+
+  it('waits a frame after the piece moves to a new slot spot, so the tag is not drawn at the old spot (#143)', () => {
+    expect(partTagVisible(true, true, false)).toBe(false);
+    expect(partTagVisible(true, true, true)).toBe(true);
   });
 
   it('follows the blink through the last seconds of a slot', () => {
     const times = Array.from({ length: 24 }, (_, i) => START + PART_SLOT_MS - BLINK_MS + i * 125);
-    for (const t of times) expect(partTagVisible(true, blinkOn(t))).toBe(blinkOn(t));
+    for (const t of times) expect(partTagVisible(true, blinkOn(t), true)).toBe(blinkOn(t));
   });
 });
