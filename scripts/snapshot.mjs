@@ -97,6 +97,7 @@ async function readRender(page) {
 async function readSceneDraws(page) {
   const hud = page.locator('.perf-hud-text');
   await hud.waitFor({ state: 'attached', timeout: 20_000 }).catch(() => {});
+  if ((await hud.count()) === 0) return null; // no HUD: unreadable, without waiting on each read
   let best = null;
   for (let i = 0; i < 6; i++) {
     await page.waitForTimeout(600);
