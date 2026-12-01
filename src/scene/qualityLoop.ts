@@ -1,5 +1,6 @@
 import {
   WINDOW_SEC,
+  DESKTOP_CLAMP,
   BASE_FRAME_MS,
   WARMUP_MS,
   initialQuality,
@@ -107,8 +108,13 @@ export function createQualityLoop({
       const fps = force ? FORCED_FPS : meter.average(WINDOW_SEC);
       if (fps !== null) {
         const px = pixels?.();
-        // Desktop also reports the trimmed-mean rate (what slowness is judged by).
-        const slowFps = getTier() === 'desktop' ? (force ? FORCED_FPS : meter.trimmedFps(WINDOW_SEC)) : null;
+        // Desktop also reports the clamped-mean rate (what slowness is judged by).
+        const slowFps =
+          getTier() === 'desktop'
+            ? force
+              ? FORCED_FPS
+              : meter.clampedFps(WINDOW_SEC, (DESKTOP_CLAMP * state.frameMs) / 1000)
+            : null;
         apply({
           type: 'sample',
           t,

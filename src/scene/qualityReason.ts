@@ -80,7 +80,7 @@ function stepDecision(prev: QualityState, next: QualityState, e: QualityEvent, t
   }
   if (e.type !== 'sample') return null;
   const th = thresholdsFor(tier, prev.frameMs);
-  // What the step judged slowness and a drop's effect by (desktop: the trimmed mean).
+  // What the step judged slowness and a drop's effect by (desktop: the clamped mean).
   const judged = tier === 'desktop' ? (e.slowFps ?? e.fps) : e.fps;
   const fps = fmt(judged);
   if (next.post > prev.post) {

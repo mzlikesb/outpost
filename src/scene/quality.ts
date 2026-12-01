@@ -11,8 +11,8 @@
  * Criteria are frame times, not fixed fps (plan 011 C). Desktop judges against the display's own
  * refresh period T (found once at the end of the warmup, `RefreshTally`); mobile keeps fixed fps.
  * On desktop, a dpr stage that was dropped for speed and kept stays locked until the render pixels
- * shrink (mobile has no locks), and slowness is read from the trimmed mean (the longest frames
- * left out), so one long frame neither drops a stage nor locks it.
+ * shrink (mobile has no locks), and slowness is read from a clamped mean (each frame interval cut
+ * at `DESKTOP_CLAMP` x T), so one long frame neither drops a stage nor locks it.
  */
 
 export type Tier = 'desktop' | 'mobile';
@@ -91,10 +91,10 @@ export function levelOf(ladder: Ladder, stage: number): QualityLevel {
 // --- FPS meter -----------------------------------------------------------------------------
 
 /**
- * Desktop slowness drops this share of the window's longest frame intervals before averaging. A lone
- * stall falls out; a saturated run where 33 ms frames are frequent (vsync) stays in.
+ * Desktop slowness averages the window's frame intervals each clamped to `DESKTOP_CLAMP x T`. A lone
+ * stall shrinks to one 33 ms frame; vsync-quantized 33 ms frames count in full.
  */
-export const DESKTOP_TRIM = 0.1;
+export const DESKTOP_CLAMP = 2;
 
 /** Room for 2 s at 240 Hz. */
 const METER_CAPACITY = 512;
@@ -104,8 +104,6 @@ const MAX_DELTA = 1;
 /** Frame deltas (seconds) in a preallocated ring buffer. `push` never allocates. */
 export class FpsMeter {
   private readonly deltas = new Float64Array(METER_CAPACITY);
-  /** Scratch for `trimmedFps`'s sort, so the 0.5 s sampling allocates nothing. */
-  private readonly scratch = new Float64Array(METER_CAPACITY);
   private head = 0;
   private count = 0;
   /** Over-long gaps in a row. */
@@ -142,28 +140,24 @@ export class FpsMeter {
   }
 
   /**
-   * FPS of the trimmed mean over the same frames as `average(windowSec)`: the longest
-   * `DESKTOP_TRIM` share of the intervals is left out and the rest averaged; null with no frames.
-   * A lone hitch (a shader compile, a GC pause) drops out, while a steady run of vsync-quantized
-   * long frames stays in.
+   * FPS of the mean over the same frames as `average(windowSec)`, each interval clamped to `capSec`;
+   * null with no frames. A lone hitch (a shader compile, a GC pause) shrinks to one capped frame,
+   * while a steady run of vsync-quantized long frames at or under the cap stays in full. Allocates
+   * nothing.
    */
-  trimmedFps(windowSec: number): number | null {
+  clampedFps(windowSec: number, capSec: number): number | null {
     let sum = 0;
+    let clamped = 0;
     let n = 0;
     let i = this.head;
     while (n < this.count && sum < windowSec - 1e-9) {
       i = (i - 1 + METER_CAPACITY) % METER_CAPACITY;
       const d = this.deltas[i] ?? 0;
-      this.scratch[n] = d;
       sum += d;
+      clamped += Math.min(d, capSec);
       n += 1;
     }
-    if (n === 0) return null;
-    const sorted = this.scratch.subarray(0, n).sort();
-    const kept = n - Math.floor(n * DESKTOP_TRIM);
-    let keptSum = 0;
-    for (let k = 0; k < kept; k++) keptSum += sorted[k] ?? 0;
-    return kept / keptSum;
+    return n === 0 ? null : n / clamped;
   }
 
   reset(): void {
@@ -327,7 +321,7 @@ export interface QualityState {
 
 export type QualityEvent =
   /**
-   * `fps`: the mean over the window. `slowFps`: its trimmed-mean rate, which desktop uses to judge
+   * `fps`: the mean over the window. `slowFps`: its clamped-mean rate, which desktop uses to judge
    * slowness and a drop's effect (mobile ignores it). `forced`: the `?perf` toggle's FPS, not a
    * measurement; a drop forced this way is not checked.
    */
@@ -434,7 +428,7 @@ function sample(
 ): QualityState {
   const { t, fps, pixels } = e;
   const forced = e.forced === true;
-  // Desktop judges slowness and a drop's effect by the trimmed mean; mobile keeps the mean.
+  // Desktop judges slowness and a drop's effect by the clamped mean; mobile keeps the mean.
   const slowFps = tier === 'desktop' ? (e.slowFps ?? fps) : fps;
   if (s.hidden || t < s.ignoreUntil || !Number.isFinite(fps)) return { ...s, ...NO_TIMERS };
 
