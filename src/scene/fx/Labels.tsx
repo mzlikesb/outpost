@@ -4,9 +4,9 @@ import { useLayoutEffect, useRef, type MouseEvent, type ReactNode, type RefObjec
 import { sensorReading, sensorValue } from '../../../shared/sensors';
 import type { Fault } from '../../../shared/protocol';
 import { moduleName, type BaseModuleId } from '../../modules';
-import { selectReady, selectServerNow, useStore } from '../../store';
+import { selectFaults, selectReady, selectServerNow, useStore } from '../../store';
 import { isLabelOccluded } from './labelOcclusion';
-import { badgeText, dotText, LABEL_WRAPPER_STYLE, tagLift } from './labelRules';
+import { badgeShowsReading, badgeText, dotText, LABEL_WRAPPER_STYLE, tagLift } from './labelRules';
 import { labelShift, tailOffset } from './labelClamp';
 import { STATUS_LIGHT_TOP } from './StatusLight';
 import './fx.css';
@@ -157,7 +157,7 @@ function BadgeReading({ id, fault }: { id: BaseModuleId; fault: Fault }) {
 }
 
 /**
- * Two lines: what to do (`⚠ 발전기 고장 · 눌러서 수리`), then the sensor reading, small. The reading
+ * Two lines (one when several are broken, #144): what to do (`⚠ 발전기 고장 · 눌러서 수리`), then the sensor reading, small. The reading
  * is owned by this effect, not by React, so it can change every 0.5 s without a render. It lives in
  * its own component because `Html` renders in a separate root.
  */
@@ -172,11 +172,12 @@ function BadgeButton({
   othersHolding: boolean;
   panelOpen: boolean;
 }) {
+  const reading = useStore((s) => badgeShowsReading(selectFaults(s).length));
   return (
     <button type="button" className="fx-badge" onClick={(e) => selectModule(e, id)}>
       <span className="fx-badge-head">{badgeText(id, { othersHolding, panelOpen })}</span>
       {/* While this module's panel is open it shows the reading itself; two numbers a tick apart disagreed (#80). */}
-      {panelOpen ? null : <BadgeReading id={id} fault={fault} />}
+      {panelOpen || !reading ? null : <BadgeReading id={id} fault={fault} />}
     </button>
   );
 }

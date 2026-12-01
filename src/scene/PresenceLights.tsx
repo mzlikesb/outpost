@@ -2,6 +2,7 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   AdditiveBlending,
+  BackSide,
   Color,
   InstancedMesh,
   MeshBasicMaterial,
@@ -36,6 +37,14 @@ const BASE = fxColor(new Color(PALETTE.presenceLight), 'drone');
 /** Share of the brightness lost at the depth of a blackout: dimmer, still visible (the base is dark, the visitors are not). */
 const BLACKOUT_DIM = 0.6;
 
+/**
+ * A dark rim round each drone: the pale body sank into the pale ground and the pebbles in daylight
+ * (#144). The same octahedron a little larger, back faces only, so it shows as an outline on any
+ * ground. One more draw call for all of them; no instance colour, no allocation per frame.
+ */
+const RIM_SCALE = 1.35;
+const RIM_COLOR = 0x241b16;
+
 const HALO_GEOMETRY = new PlaneGeometry(1, 1);
 
 const dummy = new Object3D();
@@ -63,6 +72,12 @@ export function PresenceLights() {
   // White material: each drone's blink and the blackout dim go in its instance colour.
   const material = useMemo(() => new MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), []);
   useEffect(() => () => material.dispose(), [material]);
+  const rim = useRef<InstancedMesh>(null);
+  const rimMaterial = useMemo(
+    () => new MeshBasicMaterial({ color: RIM_COLOR, side: BackSide, toneMapped: false, fog: false }),
+    [],
+  );
+  useEffect(() => () => rimMaterial.dispose(), [rimMaterial]);
   // A soft glow round each drone (additive, under the Bloom threshold): a light in the air, not a
   // matte pebble on the ground (#108). One more draw call for all of them.
   const halo = useRef<InstancedMesh>(null);
@@ -96,7 +111,8 @@ export function PresenceLights() {
   useFrame(({ clock, camera }, delta) => {
     const m = mesh.current;
     const h = halo.current;
-    if (!m || !h) return;
+    const r = rim.current;
+    if (!m || !h || !r) return;
     const state = useStore.getState();
     // No drones before the modules are on screen (neon on #114).
     const count = selectReady(state) ? presenceLightCount(state.sync.presence) : 0;
@@ -114,6 +130,10 @@ export function PresenceLights() {
       dummy.rotation.set(0, clock.elapsedTime * SPIN + i, 0);
       dummy.updateMatrix();
       m.setMatrixAt(i, dummy.matrix);
+      dummy.scale.setScalar(s[i]! * RIM_SCALE);
+      dummy.updateMatrix();
+      r.setMatrixAt(i, dummy.matrix);
+      dummy.scale.setScalar(s[i]!);
       m.setColorAt(i, tint.copy(base).multiplyScalar(blink));
       // The halo faces the camera; its plane runs through the drone, so the drone hides its centre.
       dummy.quaternion.copy(camera.quaternion);
@@ -125,6 +145,8 @@ export function PresenceLights() {
     }
     // Two calls, not `for (const x of [m, h])`: no array literal per frame.
     flush(m, live);
+    r.count = live;
+    r.instanceMatrix.needsUpdate = true;
     flush(h, live);
   });
 
@@ -133,6 +155,12 @@ export function PresenceLights() {
       <instancedMesh
         ref={mesh}
         args={[GEOMETRY, material, MAX_PRESENCE_LIGHTS]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        ref={rim}
+        args={[GEOMETRY, rimMaterial, MAX_PRESENCE_LIGHTS]}
         frustumCulled={false}
         raycast={() => null}
       />
