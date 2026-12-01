@@ -5,7 +5,6 @@ import {
   POST_NO_BLOOM,
   POST_OFF,
   SAMPLE_MS,
-  THRESHOLDS,
   WARMUP_MS,
   buildLadder,
   initialQuality,
@@ -20,7 +19,6 @@ import {
  * Bloom, then the composer.
  */
 
-const DESK = THRESHOLDS.desktop;
 const FULL = buildLadder('desktop', 2);
 const T0 = WARMUP_MS;
 
@@ -36,7 +34,7 @@ function run(start: QualityState, from: number, to: number, fps: Fps): Run {
   let state = start;
   const steps: [number, number][] = [];
   for (let t = from; t < to; t += SAMPLE_MS) {
-    const next = stepQuality(state, { type: 'sample', t, fps: fps(state) }, FULL, DESK);
+    const next = stepQuality(state, { type: 'sample', t, fps: fps(state) }, FULL, 'desktop');
     if (next.stage !== state.stage || next.post !== state.post) steps.push([next.stage, next.post]);
     state = next;
   }
@@ -69,11 +67,12 @@ describe('quality ladder, post-processing axis (008 R3)', () => {
     expect(state.post).toBe(POST_OFF);
   });
 
-  it('post-processing never comes back; the resolution axis does', () => {
+  it('post-processing never comes back; geometry stages do, slow-dropped dpr stages stay locked (011 C.4)', () => {
     const slow = run(initialQuality(0, POST_FULL), T0, T0 + 120_000, scaling(15));
     expect(slow.state).toMatchObject({ stage: 4, post: POST_OFF });
     const fast = run(slow.state, T0 + 120_000, T0 + 400_000, () => 120);
-    expect(fast.state.stage).toBe(0);
+    expect(fast.state.stage).toBe(2);
+    expect(fast.state.locks.map((l) => l.stage)).toEqual([0, 1]);
     expect(fast.state.post).toBe(POST_OFF);
     expect(fast.steps.every(([, post]) => post === POST_OFF)).toBe(true);
   });
@@ -107,8 +106,8 @@ describe('quality ladder, post-processing axis (008 R3)', () => {
 
   it('a post event (the composer failed, the session went plain) raises the axis and never lowers it', () => {
     const s = initialQuality(0, POST_FULL);
-    const off = stepQuality(s, { type: 'post', level: POST_OFF }, FULL, DESK);
+    const off = stepQuality(s, { type: 'post', level: POST_OFF }, FULL, 'desktop');
     expect(off.post).toBe(POST_OFF);
-    expect(stepQuality(off, { type: 'post', level: POST_FULL }, FULL, DESK).post).toBe(POST_OFF);
+    expect(stepQuality(off, { type: 'post', level: POST_FULL }, FULL, 'desktop').post).toBe(POST_OFF);
   });
 });
