@@ -150,6 +150,8 @@ export function PerfHud() {
           ...t.decisions.map((d) => ` ${(d.t / 1000).toFixed(0)}s ${d.text}`),
         ];
         node.textContent = openRef.current ? lines.join('\n') : lines.slice(0, gpuWarn ? 3 : 2).join('\n');
+        // For scripts/snapshot.mjs's draw call gate (machine-readable, folded or not; nothing on screen).
+        node.dataset.sceneDraws = String(scene);
         // Keep the last reading when the GPU had none this time (a few frames late, then fresh).
         const last = PERF_SNAPSHOT.current;
         PERF_SNAPSHOT.current = {
