@@ -3,6 +3,8 @@ import {
   BACKOFF_MAX_MS,
   BACKOFF_START_MS,
   COOLDOWN_MS,
+  DESKTOP_DOWN_HOLD_MS,
+  DOWN_HOLD_MS,
   FpsMeter,
   RESUME_IGNORE_MS,
   SAMPLE_MS,
@@ -29,6 +31,7 @@ import {
 
 /** 60 Hz criteria (011 C): slow under ~55.6 fps, up over 58.2. */
 const DESK = thresholdsFor('desktop', BASE_FRAME_MS);
+const MOBILE = thresholdsFor('mobile', BASE_FRAME_MS);
 const FULL = buildLadder('desktop', 2);
 /** A dpr 1 desktop: stages 0, 3, 4 share one dpr, so no drop is a dpr drop and nothing is locked (011 C.4). */
 const ONE = buildLadder('desktop', 1);
@@ -176,17 +179,23 @@ describe('FpsMeter', () => {
 });
 
 describe('stepQuality: down', () => {
-  it('drops one stage after 2 s below the threshold', () => {
-    const { changes } = run(ready(), T0, T0 + 1900, () => 40);
+  it('hold times: desktop 3 s (longer than the 2 s window), mobile 2 s as before', () => {
+    expect(DESKTOP_DOWN_HOLD_MS).toBe(3000);
+    expect(DOWN_HOLD_MS).toBe(2000);
+    expect(DESK.downHoldMs).toBe(3000);
+    expect(MOBILE.downHoldMs).toBe(2000);
+  });
+  it('desktop drops one stage after 3 s below the threshold', () => {
+    const { changes } = run(ready(), T0, T0 + 2900, () => 40);
     expect(changes).toEqual([]);
-    const r = run(ready(), T0, T0 + 2100, () => 40);
-    expect(r.changes).toEqual([[T0 + 2000, 1]]);
+    const r = run(ready(), T0, T0 + 3100, () => 40);
+    expect(r.changes).toEqual([[T0 + 3000, 1]]);
   });
   it('a sample at or above the threshold restarts the hold', () => {
     const fps = (_: number, t: number) => (t === T0 + 1500 ? 56 : 40);
-    const { changes } = run(ready(), T0, T0 + 3900, fps);
+    const { changes } = run(ready(), T0, T0 + 4900, fps);
     expect(changes).toEqual([]);
-    expect(run(ready(), T0, T0 + 4100, fps).changes).toEqual([[T0 + 4000, 1]]);
+    expect(run(ready(), T0, T0 + 5100, fps).changes).toEqual([[T0 + 5000, 1]]);
   });
   it('forced: steps down in order, no faster than the cooldown, and stops at the last stage', () => {
     const r = run(ready(), T0, T0 + 60000, () => 10, FULL, 'desktop', true);
@@ -205,9 +214,9 @@ describe('stepQuality: down', () => {
 
 describe('stepQuality: warmup and hidden tab', () => {
   it('never drops during the 5 s warmup, and needs a full hold after it', () => {
-    const { changes } = run(initialQuality(0), 0, WARMUP_MS + 1900, () => 5);
+    const { changes } = run(initialQuality(0), 0, WARMUP_MS + 2900, () => 5);
     expect(changes).toEqual([]);
-    expect(run(initialQuality(0), 0, WARMUP_MS + 2100, () => 5).changes).toEqual([[WARMUP_MS + 2000, 1]]);
+    expect(run(initialQuality(0), 0, WARMUP_MS + 3100, () => 5).changes).toEqual([[WARMUP_MS + 3000, 1]]);
   });
   it('drops samples while hidden and for 2 s after showing again', () => {
     let s = run(ready(), T0, T0 + 1500, () => 10).state; // 1.5 s of a 2 s hold
@@ -216,10 +225,10 @@ describe('stepQuality: warmup and hidden tab', () => {
     expect(r.changes).toEqual([]);
     s = stepQuality(r.state, { type: 'visible', t: T0 + 30000 }, FULL, 'desktop');
     const back = T0 + 30000;
-    r = run(s, back, back + RESUME_IGNORE_MS + 1900, () => 1);
+    r = run(s, back, back + RESUME_IGNORE_MS + 2900, () => 1);
     expect(r.changes).toEqual([]);
-    r = run(s, back, back + RESUME_IGNORE_MS + 2100, () => 1);
-    expect(r.changes).toEqual([[back + RESUME_IGNORE_MS + 2000, 1]]);
+    r = run(s, back, back + RESUME_IGNORE_MS + 3100, () => 1);
+    expect(r.changes).toEqual([[back + RESUME_IGNORE_MS + 3000, 1]]);
   });
   it('ignores non-finite samples', () => {
     expect(run(ready(), T0, T0 + 10000, () => Number.NaN).changes).toEqual([]);
@@ -259,17 +268,20 @@ describe('stepQuality: up and hysteresis', () => {
   it('deadlock: FPS settling just under the up threshold still returns to the top', () => {
     // A transient spike dropped one stage; afterwards every stage runs at 57. (A dpr 1 ladder: the
     // drop is not a dpr drop, so it is not locked; see C.4 below for the locked case.)
-    let s = run(ready(), T0, T0 + 2100, () => 30, ONE).state;
+    let s = run(ready(), T0, T0 + 3100, () => 30, ONE).state;
     expect(s.stage).toBe(3);
-    const r = run(s, T0 + 2100, T0 + 120000, () => 57, ONE);
+    const r = run(s, T0 + 3100, T0 + 120000, () => 57, ONE);
     s = r.state;
     expect(s.stage).toBe(0);
     expect(r.changes).toHaveLength(1);
   });
   it('deadlock: a mobile at 44 (just under 45) returns too', () => {
-    const s = run(ready(), T0, T0 + 2100, () => 20, ONE, 'mobile').state;
-    expect(s.stage).toBe(3);
-    expect(run(s, T0 + 2100, T0 + 120000, () => 44, ONE, 'mobile').state.stage).toBe(0);
+    // The phone's real ladder (dpr 1.5 / 1.25 / 1): mobile never locks a dpr stage (plan C.2, QA #145).
+    const s = run(ready(), T0, T0 + 2100, () => 20, FULL, 'mobile').state;
+    expect(s.stage).toBe(1);
+    const r = run(s, T0 + 2100, T0 + 120000, () => 44, FULL, 'mobile');
+    expect(r.state.stage).toBe(0);
+    expect(r.state.locks).toEqual([]);
   });
 
   it('no oscillation: a stage that cannot hold is retried ever more rarely', () => {
@@ -309,8 +321,8 @@ describe('stepQuality: up and hysteresis', () => {
   });
   it('a drop long after an up is not a failure', () => {
     // Up at 60, then 70 s later the FPS falls.
-    const s = run(ready(), T0, T0 + 2100, () => 30, ONE).state;
-    let r = run(s, T0 + 2100, T0 + 80000, (_, t) => (t < T0 + 75000 ? 60 : 30), ONE);
+    const s = run(ready(), T0, T0 + 3100, () => 30, ONE).state;
+    let r = run(s, T0 + 3100, T0 + 80000, (_, t) => (t < T0 + 75000 ? 60 : 30), ONE);
     expect(r.state.stage).toBe(3);
     expect(r.state.upBlockedUntil).toBe(-Infinity);
     expect(r.state.backoffMs).toBe(BACKOFF_START_MS);
@@ -582,11 +594,11 @@ describe('thresholdsFor (C.2 + R1, R3)', () => {
 describe('stepQuality: desktop slow line T x 1.08 (C.2)', () => {
   it('60 Hz: exactly at the line is not slow, just under it drops after the hold', () => {
     expect(run(ready(), T0, T0 + 30000, () => DESK.down).changes).toEqual([]);
-    expect(run(ready(), T0, T0 + 2100, () => DESK.down - 0.01).changes).toEqual([[T0 + 2000, 1]]);
+    expect(run(ready(), T0, T0 + 3100, () => DESK.down - 0.01).changes).toEqual([[T0 + 3000, 1]]);
   });
   it('55.6 fps (just over the line) holds at 60 Hz; 55.5 drops', () => {
     expect(run(ready(), T0, T0 + 30000, () => 55.6).changes).toEqual([]);
-    expect(run(ready(), T0, T0 + 2100, () => 55.5).changes).toEqual([[T0 + 2000, 1]]);
+    expect(run(ready(), T0, T0 + 3100, () => 55.5).changes).toEqual([[T0 + 3000, 1]]);
   });
   it('up: exactly (1000 / T) x 0.97 is not above it; just over goes up after 6 s', () => {
     const s = { ...ready(), stage: 1 };
@@ -596,7 +608,7 @@ describe('stepQuality: desktop slow line T x 1.08 (C.2)', () => {
   it('120 Hz (T set by a target event): 111 fps is slow, 112 is not; at 60 Hz 111 would be fine', () => {
     const at120 = stepQuality(ready(), { type: 'target', frameMs: HZ(120) }, FULL, 'desktop');
     expect(at120.frameMs).toBeCloseTo(HZ(120), 9);
-    expect(run(at120, T0, T0 + 2100, () => 111).changes).toEqual([[T0 + 2000, 1]]);
+    expect(run(at120, T0, T0 + 3100, () => 111).changes).toEqual([[T0 + 3000, 1]]);
     expect(run(at120, T0, T0 + 30000, () => 112).changes).toEqual([]);
     expect(run(ready(), T0, T0 + 30000, () => 111).changes).toEqual([]);
   });
@@ -874,12 +886,12 @@ describe('stepQuality: dpr stage lock (C.4 + R4, R5)', () => {
 });
 
 describe('stepQuality: tab hidden and shown again (R5)', () => {
-  it('hiding clears the slow hold and a pending drop check', () => {
+  it('hiding during a drop check counts the drop as kept: a desktop dpr drop is locked (QA #145)', () => {
     // Dropped 0 -> 1, the check still pending.
     let s = run(
       ready(),
       T0,
-      T0 + 2100,
+      T0 + 3100,
       () => 40,
       FULL,
       'desktop',
@@ -887,11 +899,11 @@ describe('stepQuality: tab hidden and shown again (R5)', () => {
       () => 1e6,
     ).state;
     expect(s.dropCheck).not.toBeNull();
-    s = stepQuality(s, { type: 'hidden', t: T0 + 2500 }, FULL, 'desktop');
-    expect(s).toMatchObject({ dropCheck: null, belowSince: null });
+    s = stepQuality(s, { type: 'hidden', t: T0 + 3500 }, FULL, 'desktop');
+    expect(s).toMatchObject({ dropCheck: null, belowSince: null, stage: 1, locks: [{ stage: 0, pixels: 1e6 }] });
     s = stepQuality(s, { type: 'visible', t: T0 + 20000 }, FULL, 'desktop');
     expect(s).toMatchObject({ dropCheck: null, belowSince: null });
-    // Fast after the return: nothing to keep, nothing locked; slow-looking at first: nothing undone.
+    // Fast after the return: stays at 1 (locked); slow-looking at first: nothing undone.
     const r = run(
       s,
       T0 + 20000,
@@ -902,11 +914,55 @@ describe('stepQuality: tab hidden and shown again (R5)', () => {
       false,
       () => 1e6,
     );
-    expect(r.state.locks).toEqual([]);
+    expect(r.state.locks).toEqual([{ stage: 0, pixels: 1e6 }]);
+    expect(r.state.stage).toBe(1);
     expect(r.state.floor).toBeNull();
   });
+  it('hiding during a drop check on mobile locks nothing (mobile has no locks)', () => {
+    let s = run(
+      ready(),
+      T0,
+      T0 + 2100,
+      () => 20,
+      FULL,
+      'mobile',
+      false,
+      () => 1e6,
+    ).state;
+    expect(s.dropCheck).not.toBeNull();
+    s = stepQuality(s, { type: 'hidden', t: T0 + 2500 }, FULL, 'mobile');
+    expect(s).toMatchObject({ dropCheck: null, locks: [] });
+  });
+  it('hiding after a forced drop locks nothing, and a geometry drop is never locked', () => {
+    let s = run(
+      ready(),
+      T0,
+      T0 + 3100,
+      () => 5,
+      FULL,
+      'desktop',
+      true,
+      () => 1e6,
+    ).state;
+    expect(s.stage).toBe(1);
+    s = stepQuality(s, { type: 'hidden', t: T0 + 500 }, FULL, 'desktop');
+    expect(s.locks).toEqual([]);
+    let g = run(
+      { ...ready(), stage: 2 },
+      T0,
+      T0 + 3100,
+      () => 40,
+      FULL,
+      'desktop',
+      false,
+      () => 1e6,
+    ).state;
+    expect(g.stage).toBe(3);
+    g = stepQuality(g, { type: 'hidden', t: T0 + 3500 }, FULL, 'desktop');
+    expect(g.locks).toEqual([]);
+  });
   it('slow frames right after the return do not drop (and so do not lock) a stage', () => {
-    // 1.5 s of a 2 s hold before hiding.
+    // 1.5 s of a 3 s hold before hiding.
     let s = run(
       ready(),
       T0,
@@ -920,12 +976,12 @@ describe('stepQuality: tab hidden and shown again (R5)', () => {
     s = stepQuality(s, { type: 'hidden', t: T0 + 1500 }, FULL, 'desktop');
     const back = T0 + 10000;
     s = stepQuality(s, { type: 'visible', t: back }, FULL, 'desktop');
-    // Ignored for RESUME_IGNORE_MS, then 1.5 s more of slow frames (short of a fresh 2 s hold), then fine.
+    // Ignored for RESUME_IGNORE_MS, then 2.5 s more of slow frames (short of a fresh 3 s hold), then fine.
     const r = run(
       s,
       back,
       back + 60000,
-      (_, t) => (t < back + RESUME_IGNORE_MS + 1500 ? 20 : 60),
+      (_, t) => (t < back + RESUME_IGNORE_MS + 2500 ? 20 : 60),
       FULL,
       'desktop',
       false,
@@ -939,5 +995,110 @@ describe('stepQuality: tab hidden and shown again (R5)', () => {
     s = stepQuality(s, { type: 'hidden', t: T0 }, FULL, 'desktop');
     s = stepQuality(s, { type: 'visible', t: T0 + 5000 }, FULL, 'desktop');
     expect(s.frameMs).toBeCloseTo(HZ(120), 9);
+  });
+});
+
+describe('stepQuality: desktop judges slowness by the median frame (QA #145)', () => {
+  /** Samples with a mean (`fps`) and a median (`slowFps`). */
+  function runMedian(
+    start: QualityState,
+    from: number,
+    to: number,
+    mean: number,
+    median: number,
+    tier: Tier = 'desktop',
+  ) {
+    let state = start;
+    const changes: [number, number][] = [];
+    for (let t = from; t < to; t += SAMPLE_MS) {
+      const next = stepQuality(state, { type: 'sample', t, fps: mean, slowFps: median, pixels: 1e6 }, FULL, tier);
+      if (next.stage !== state.stage) changes.push([t, next.stage]);
+      state = next;
+    }
+    return { state, changes };
+  }
+
+  it('a low mean from one long frame is not slow when the median frame is on time', () => {
+    expect(runMedian(ready(), T0, T0 + 30000, 45, 60).changes).toEqual([]);
+  });
+  it('a slow median drops after the 3 s hold, even when the mean looks fine', () => {
+    expect(runMedian(ready(), T0, T0 + 3100, 60, 55.5).changes).toEqual([[T0 + 3000, 1]]);
+  });
+  it('the effect check also reads the median: a drop whose median reaches the cap is kept and locked', () => {
+    // Slow median 52 at stage 0; after the drop the median is 60 while one hitch keeps the mean at 50.
+    let state = ready();
+    for (let t = T0; t < T0 + 8000; t += SAMPLE_MS) {
+      const slow = state.stage === 0;
+      state = stepQuality(
+        state,
+        { type: 'sample', t, fps: slow ? 52 : 50, slowFps: slow ? 52 : 60, pixels: 1e6 },
+        FULL,
+        'desktop',
+      );
+    }
+    expect(state).toMatchObject({ stage: 1, floor: null, locks: [{ stage: 0, pixels: 1e6 }] });
+  });
+  it('mobile ignores the median and keeps the mean', () => {
+    expect(runMedian(ready(), T0, T0 + 2100, 20, 60, 'mobile').changes).toEqual([[T0 + 2000, 1]]);
+    expect(runMedian(ready(), T0, T0 + 30000, 40, 10, 'mobile').changes).toEqual([]);
+  });
+});
+
+describe('stepQuality: mobile has no dpr locks (plan C.2, QA #145)', () => {
+  it('a phone slowed for a few seconds comes back to the top once it runs at 60', () => {
+    const r = run(
+      ready(),
+      T0,
+      T0 + 600000,
+      (_, t) => (t < T0 + 3000 ? 20 : 60),
+      buildLadder('mobile', 3),
+      'mobile',
+      false,
+      () => 1e6,
+    );
+    expect(r.changes.map((c) => c[1])).toEqual([1, 0]);
+    expect(r.state).toMatchObject({ stage: 0, locks: [] });
+  });
+  it('a kept mobile drop records no lock', () => {
+    const r = run(
+      ready(),
+      T0,
+      T0 + 6000,
+      (stage) => (stage === 0 ? 20 : 44),
+      FULL,
+      'mobile',
+      false,
+      () => 1e6,
+    );
+    expect(r.state.stage).toBe(1);
+    expect(r.state.dropCheck).toBeNull();
+    expect(r.state.locks).toEqual([]);
+  });
+});
+
+describe('FpsMeter.medianFps', () => {
+  it('is null when empty', () => {
+    expect(new FpsMeter().medianFps(2)).toBeNull();
+  });
+  it('one long frame among on-time frames leaves the median at the on-time rate', () => {
+    for (const hitch of [0.2, 0.3, 0.5]) {
+      const m = new FpsMeter();
+      for (let i = 0; i < 100; i++) m.push(1 / 60);
+      m.push(hitch);
+      for (let i = 0; i < 20; i++) m.push(1 / 60);
+      expect(m.medianFps(2)).toBeCloseTo(60, 6);
+      expect(m.average(2)).toBeLessThan(55.6);
+    }
+  });
+  it('steady frames give their rate; covers the same frames as the mean', () => {
+    const m = new FpsMeter();
+    for (let i = 0; i < 200; i++) m.push(1 / 55);
+    expect(m.medianFps(2)).toBeCloseTo(55, 6);
+  });
+  it('an even count takes the middle two', () => {
+    const m = new FpsMeter();
+    m.push(0.01);
+    m.push(0.02);
+    expect(m.medianFps(1)).toBeCloseTo(1 / 0.015, 6);
   });
 });

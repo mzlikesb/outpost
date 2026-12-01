@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BASE_FRAME_MS,
-  DOWN_HOLD_MS,
+  DESKTOP_DOWN_HOLD_MS,
   FpsMeter,
   POST_FULL,
   POST_NO_AO,
@@ -44,7 +44,7 @@ function setup(opts: { hidden?: boolean; started?: number | null } = {}) {
 describe('createQualityLoop', () => {
   it('does nothing before the load finished', () => {
     const { runTo } = setup({ started: null });
-    runTo(WARMUP_MS + DOWN_HOLD_MS + 5000, 10);
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 5000, 10);
     expect(useQuality.getState().stage).toBe(0);
   });
 
@@ -52,14 +52,14 @@ describe('createQualityLoop', () => {
     const { runTo } = setup();
     runTo(WARMUP_MS - SAMPLE_MS, 10);
     expect(useQuality.getState().stage).toBe(0);
-    runTo(WARMUP_MS + DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
     expect(useQuality.getState().stage).toBeGreaterThan(0);
   });
 
   it('a composer session (post axis open at load) drops N8AO before any stage (008 R3)', () => {
     useQuality.getState().setPost(POST_FULL);
     const { runTo } = setup();
-    runTo(WARMUP_MS + DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
     expect(useQuality.getState()).toMatchObject({ stage: 0, post: POST_NO_AO });
   });
 
@@ -68,14 +68,14 @@ describe('createQualityLoop', () => {
     const { runTo } = setup();
     runTo(WARMUP_MS, 60);
     useQuality.getState().setPost(POST_OFF);
-    runTo(WARMUP_MS + DOWN_HOLD_MS + 3000, 10);
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 3000, 10);
     expect(useQuality.getState().post).toBe(POST_OFF);
     expect(useQuality.getState().stage).toBeGreaterThan(0);
   });
 
   it('a tab already hidden at the start never drops, and shows up again with a fresh warmup', () => {
     const { env, loop, runTo } = setup({ hidden: true });
-    runTo(WARMUP_MS + DOWN_HOLD_MS + 5000, 10);
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 5000, 10);
     expect(useQuality.getState().stage).toBe(0);
     env.hidden = false;
     loop.onVisibility();
@@ -96,7 +96,7 @@ describe('createQualityLoop', () => {
     runTo(WARMUP_MS, 60);
     useQuality.getState().setForceLow(true);
     expect(FORCED_FPS).toBeLessThan(27);
-    runTo(WARMUP_MS + DOWN_HOLD_MS + 3000, 60);
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 3000, 60);
     expect(useQuality.getState().stage).toBeGreaterThan(0);
   });
 
@@ -104,7 +104,7 @@ describe('createQualityLoop', () => {
     const { runTo } = setup();
     runTo(WARMUP_MS, 60);
     useQuality.getState().setDeviceDpr(1);
-    runTo(WARMUP_MS + DOWN_HOLD_MS + 3000, 10);
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 3000, 10);
     expect(useQuality.getState().stage).toBeGreaterThan(0);
     expect(useQuality.getState().dpr).toBe(1);
   });
@@ -114,7 +114,7 @@ describe('createQualityLoop', () => {
     env.t = 0;
     loop.tick(); // init at t0
     let deepest = 0;
-    for (let t = SAMPLE_MS; t < WARMUP_MS + DOWN_HOLD_MS + 6000; t += SAMPLE_MS) {
+    for (let t = SAMPLE_MS; t < WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 6000; t += SAMPLE_MS) {
       env.t = t;
       if (t % 2000 === 0) meter.push(2.5);
       loop.tick();
@@ -129,7 +129,7 @@ describe('createQualityLoop', () => {
     env.t = 0;
     loop.tick();
     let next = 0;
-    for (let t = SAMPLE_MS; t < WARMUP_MS + DOWN_HOLD_MS + 30000; t += SAMPLE_MS) {
+    for (let t = SAMPLE_MS; t < WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 30000; t += SAMPLE_MS) {
       env.t = t;
       // Codex's case (#93): any lower stage speeds the frames from 2.5 s to 1.25 s, both over 1 s.
       const frame = useQuality.getState().stage === 0 ? 2.5 : 1.25;
@@ -169,7 +169,7 @@ describe('createQualityLoop, ?perf hooks', () => {
 
   it('reports a decision with its reason to the observer', () => {
     const { runTo, decisions } = perfSetup({ on: false });
-    runTo(WARMUP_MS + DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
     // dpr 1 in the test env: stages 0, 3, 4. T is decided (and logged) once the warmup ends.
     expect(decisions).toEqual(['target T 16.7 ms (60 Hz)', 'drop 0→3 fps 10<55.6']);
   });
@@ -177,19 +177,19 @@ describe('createQualityLoop, ?perf hooks', () => {
   it('a paused ladder samples nothing and decides nothing, then starts clean', () => {
     const paused = { on: true };
     const { runTo, decisions } = perfSetup(paused);
-    runTo(WARMUP_MS + 3 * DOWN_HOLD_MS, 10);
+    runTo(WARMUP_MS + 3 * DESKTOP_DOWN_HOLD_MS, 10);
     expect(decisions).toEqual([]);
     expect(useQuality.getState().stage).toBe(0);
     expect(useQuality.getState().post).toBe(POST_OFF);
     paused.on = false;
     // The hold counts from the resume: one sample after it is not enough to drop.
-    runTo(WARMUP_MS + 3 * DOWN_HOLD_MS + SAMPLE_MS, 10);
+    runTo(WARMUP_MS + 3 * DESKTOP_DOWN_HOLD_MS + SAMPLE_MS, 10);
     expect(decisions.filter((d) => !d.startsWith('target'))).toEqual([]);
   });
 
   it('without the hooks the loop is as before (no observer, never paused)', () => {
     const { runTo } = setup();
-    runTo(WARMUP_MS + DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 2 * SAMPLE_MS, 10);
     expect(useQuality.getState().stage + useQuality.getState().post).toBeGreaterThan(0);
   });
 });
@@ -236,7 +236,7 @@ describe('createQualityLoop, frame-time target and locks (011 C)', () => {
     runTo(WARMUP_MS, 120);
     expect(state()?.frameMs).toBeCloseTo(1000 / 120, 6);
     expect(decisions[0]).toBe('target T 8.3 ms (120 Hz)');
-    runTo(WARMUP_MS + DOWN_HOLD_MS + 2 * SAMPLE_MS, 60);
+    runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 2 * SAMPLE_MS, 60);
     expect(useQuality.getState().stage).toBeGreaterThan(0);
   });
 
@@ -282,7 +282,7 @@ describe('createQualityLoop, frame-time target and locks (011 C)', () => {
     useQuality.getState().setDeviceDpr(2); // ladder 1.5 / 1.25 / 1
     const { env, runTo, state, decisions } = tSetup();
     runTo(WARMUP_MS, 60);
-    runTo(WARMUP_MS + 10000, (stage) => (stage === 0 ? 40 : 60));
+    runTo(WARMUP_MS + 15000, (stage) => (stage === 0 ? 40 : 60));
     expect(useQuality.getState().stage).toBe(1);
     expect(state()?.locks).toEqual([{ stage: 0, pixels: 1_000_000 }]);
     runTo(WARMUP_MS + 120000, (stage) => (stage === 0 ? 40 : 60));
@@ -292,5 +292,60 @@ describe('createQualityLoop, frame-time target and locks (011 C)', () => {
     expect(state()?.locks).toEqual([]);
     expect(useQuality.getState().stage).toBe(0);
     expect(decisions.some((d) => d.startsWith('unlock stage 0'))).toBe(true);
+  });
+});
+
+describe('createQualityLoop, one-off hitches and sustained slowness on desktop (QA #145)', () => {
+  /** 60 fps frames (dpr 2 ladder) with one hitch of `hitchMs` at 20 s; frames pushed in real order. */
+  function hitchRun(hitchMs: number | null, frameMs = 1000 / 60, until = 120000) {
+    useQuality.getState().setDeviceDpr(2);
+    const meter = new FpsMeter();
+    const tally = new RefreshTally();
+    let state: QualityState | null = null;
+    let clock = 0;
+    const loop = createQualityLoop({
+      meter,
+      tally,
+      pixels: () => 1_000_000,
+      startedAt: () => 0,
+      isHidden: () => false,
+      now: () => clock,
+      observe: {
+        onState: (s) => {
+          state = s;
+        },
+        onDecision: () => {},
+      },
+    });
+    let next = SAMPLE_MS;
+    let hitched = false;
+    while (clock < until) {
+      let dt = frameMs;
+      if (hitchMs !== null && !hitched && clock + dt >= 20000) {
+        dt = hitchMs;
+        hitched = true;
+      }
+      clock += dt;
+      meter.push(dt / 1000);
+      tally.push(dt / 1000);
+      while (clock >= next) {
+        const save = clock;
+        clock = next;
+        loop.tick();
+        clock = save;
+        next += SAMPLE_MS;
+      }
+    }
+    return { stage: useQuality.getState().stage, locks: (state as QualityState | null)?.locks ?? [] };
+  }
+
+  it.each([200, 300, 500])('a single %d ms hitch at 60 fps drops nothing and locks nothing', (ms) => {
+    expect(hitchRun(ms)).toEqual({ stage: 0, locks: [] });
+  });
+  it('sustained 55.4 fps (just under 1000 / (T x 1.08)) drops and locks; 55.7 fps holds', () => {
+    const slow = hitchRun(null, 1000 / 55.4, 30000);
+    expect(slow.stage).toBeGreaterThan(0);
+    expect(slow.locks.map((l) => l.stage)).toContain(0);
+    expect(hitchRun(null, 1000 / 55.7, 60000)).toEqual({ stage: 0, locks: [] });
   });
 });

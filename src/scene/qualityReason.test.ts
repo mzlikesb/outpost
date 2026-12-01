@@ -13,8 +13,7 @@ function drive(start: QualityState, from: number, to: number, fps: number, ladde
   for (let t = from; t <= to; t += SAMPLE_MS) {
     const e = { type: 'sample', t, fps, pixels } as const;
     const next = stepQuality(s, e, ladder, 'desktop');
-    const d = explainStep(s, next, e, 'desktop', t);
-    if (d) found.push(d);
+    found.push(...explainStep(s, next, e, 'desktop', t));
     s = next;
   }
   return { s, found };
@@ -90,11 +89,9 @@ describe('explainStep', () => {
   it('target: T and its refresh rate', () => {
     const s = initialQuality(0, POST_OFF);
     const e = { type: 'target', frameMs: 1000 / 120 } as const;
-    expect(explainStep(s, stepQuality(s, e, FULL, 'desktop'), e, 'desktop', 3)).toEqual({
-      t: 3,
-      kind: 'target',
-      text: 'target T 8.3 ms (120 Hz)',
-    });
+    expect(explainStep(s, stepQuality(s, e, FULL, 'desktop'), e, 'desktop', 3)).toEqual([
+      { t: 3, kind: 'target', text: 'target T 8.3 ms (120 Hz)' },
+    ]);
   });
 
   it('says nothing when nothing was decided', () => {
@@ -105,7 +102,45 @@ describe('explainStep', () => {
     const s = initialQuality(0, POST_FULL);
     const e = { type: 'post', level: POST_OFF } as const;
     const d = explainStep(s, stepQuality(s, e, FULL, 'desktop'), e, 'desktop', 9);
-    expect(d).toMatchObject({ kind: 'post', t: 9 });
+    expect(d).toEqual([expect.objectContaining({ kind: 'post', t: 9 })]);
+  });
+});
+
+describe('explainStep: every unlock is logged, alongside the step decision (QA #145)', () => {
+  it('two locks released in one sample: two unlock lines', () => {
+    const s = {
+      ...initialQuality(0, POST_OFF),
+      stage: 2,
+      locks: [
+        { stage: 0, pixels: 1e6 },
+        { stage: 1, pixels: 1e6 },
+      ],
+    };
+    const e = { type: 'sample', t: 9000, fps: 60, pixels: 500_000 } as const;
+    const found = explainStep(s, stepQuality(s, e, FULL, 'desktop'), e, 'desktop', 9000);
+    expect(found.map((d) => d.text)).toEqual([
+      'unlock stage 0: 0.50 MP ≤ 75% of 1.00 MP',
+      'unlock stage 1: 0.50 MP ≤ 75% of 1.00 MP',
+    ]);
+  });
+  it('an unlock in the same sample as a drop: both are logged, unlock first', () => {
+    const s = {
+      ...initialQuality(0, POST_OFF),
+      stage: 1,
+      belowSince: 5000,
+      locks: [{ stage: 0, pixels: 1e6 }],
+    };
+    const e = { type: 'sample', t: 9000, fps: 40, pixels: 500_000 } as const;
+    const next = stepQuality(s, e, FULL, 'desktop');
+    expect(next.stage).toBe(2);
+    expect(explainStep(s, next, e, 'desktop', 9000).map((d) => d.kind)).toEqual(['unlock', 'drop']);
+  });
+  it('hiding during a drop check: kept and locked, logged', () => {
+    const s = { ...initialQuality(0, POST_OFF), stage: 1, dropCheck: { from: 0, fps: 40, pixels: 1e6 } };
+    const e = { type: 'hidden', t: 9000 } as const;
+    expect(explainStep(s, stepQuality(s, e, FULL, 'desktop'), e, 'desktop', 9000)).toEqual([
+      { t: 9000, kind: 'keep', text: 'drop 0→1 kept: tab hidden, lock stage 0' },
+    ]);
   });
 });
 

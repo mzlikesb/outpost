@@ -1,7 +1,7 @@
 import type { GpuReading } from './gpuTimer';
 import { PASS_KEYS, PASS_LABELS, type PerfToolsState } from './perfTools';
 import type { Decision } from './qualityReason';
-import { type QualityState } from './quality';
+import type { QualityState } from './quality';
 
 const POST_NAMES = ['full', 'no-ao', 'no-bloom', 'off'];
 export const postName = (post: number): string => POST_NAMES[post] ?? String(post);
