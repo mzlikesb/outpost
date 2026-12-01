@@ -66,8 +66,7 @@ export function createQualityLoop({
     state = stepQuality(state, e, q.ladder, getTier());
     if (observe) {
       observe.onState(state);
-      const d = explainStep(prev, state, e, getTier(), now());
-      if (d) observe.onDecision(d);
+      for (const d of explainStep(prev, state, e, getTier(), now())) observe.onDecision(d);
     }
     if (state.stage !== q.stage) q.setStage(state.stage);
     if (state.post !== q.post) q.setPost(state.post);
@@ -108,7 +107,16 @@ export function createQualityLoop({
       const fps = force ? FORCED_FPS : meter.average(WINDOW_SEC);
       if (fps !== null) {
         const px = pixels?.();
-        apply({ type: 'sample', t, fps, forced: force, ...(px !== undefined && { pixels: px }) });
+        // Desktop also reports the median frame's rate (what slowness is judged by).
+        const slowFps = getTier() === 'desktop' ? (force ? FORCED_FPS : meter.medianFps(WINDOW_SEC)) : null;
+        apply({
+          type: 'sample',
+          t,
+          fps,
+          forced: force,
+          ...(slowFps !== null && { slowFps }),
+          ...(px !== undefined && { pixels: px }),
+        });
       }
     },
     onVisibility: () => {

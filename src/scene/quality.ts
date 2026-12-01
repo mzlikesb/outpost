@@ -10,7 +10,9 @@
  *
  * Criteria are frame times, not fixed fps (plan 011 C). Desktop judges against the display's own
  * refresh period T (found once at the end of the warmup, `RefreshTally`); mobile keeps fixed fps.
- * A dpr stage that was dropped for speed and kept stays locked until the render pixels shrink.
+ * On desktop, a dpr stage that was dropped for speed and kept stays locked until the render pixels
+ * shrink (mobile has no locks), and slowness is read from the median frame, so one long frame
+ * neither drops a stage nor locks it.
  */
 
 export type Tier = 'desktop' | 'mobile';
@@ -96,6 +98,8 @@ const MAX_DELTA = 1;
 /** Frame deltas (seconds) in a preallocated ring buffer. `push` never allocates. */
 export class FpsMeter {
   private readonly deltas = new Float64Array(METER_CAPACITY);
+  /** Scratch for `medianFps`'s sort, so the 0.5 s sampling allocates nothing. */
+  private readonly scratch = new Float64Array(METER_CAPACITY);
   private head = 0;
   private count = 0;
   /** Over-long gaps in a row. */
@@ -129,6 +133,28 @@ export class FpsMeter {
       n += 1;
     }
     return n === 0 ? null : n / sum;
+  }
+
+  /**
+   * FPS of the median frame interval over the same frames as `average(windowSec)`; null with no
+   * frames. One long frame (a shader compile, a GC pause) moves the mean but not the median.
+   */
+  medianFps(windowSec: number): number | null {
+    let sum = 0;
+    let n = 0;
+    let i = this.head;
+    while (n < this.count && sum < windowSec - 1e-9) {
+      i = (i - 1 + METER_CAPACITY) % METER_CAPACITY;
+      const d = this.deltas[i] ?? 0;
+      this.scratch[n] = d;
+      sum += d;
+      n += 1;
+    }
+    if (n === 0) return null;
+    const sorted = this.scratch.subarray(0, n).sort();
+    const mid = n >> 1;
+    const median = n % 2 === 1 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+    return 1 / median;
   }
 
   reset(): void {
@@ -204,8 +230,10 @@ export function renderPixels(cssW: number, cssH: number, deviceDpr: number | und
 }
 
 export interface Thresholds {
-  /** Below this for `DOWN_HOLD_MS`: one stage down. */
+  /** Below this for `downHoldMs`: one stage down. */
   down: number;
+  /** How long `down` must hold: longer than the sampling window on desktop, so one long frame cannot fill it. */
+  downHoldMs: number;
   /** Above this for `UP_HOLD_MS`: one stage up. */
   up: number;
   /** A drop's effect counts as enough at this fps, however little it gained (the display's cap). */
@@ -217,13 +245,21 @@ export const MOBILE_THRESHOLDS = { down: 27, up: 45 } as const;
 /** Desktop: from T. Mobile: fixed fps; its effect cap still comes from T (60 Hz base). */
 export function thresholdsFor(tier: Tier, frameMs: number): Thresholds {
   const settle = 1000 / frameMs / SLOW_RATIO;
-  if (tier === 'mobile') return { ...MOBILE_THRESHOLDS, settle };
-  return { down: 1000 / (frameMs * SLOW_RATIO), up: (1000 / frameMs) * UP_RATIO, settle };
+  if (tier === 'mobile') return { ...MOBILE_THRESHOLDS, downHoldMs: DOWN_HOLD_MS, settle };
+  return {
+    down: 1000 / (frameMs * SLOW_RATIO),
+    up: (1000 / frameMs) * UP_RATIO,
+    downHoldMs: DESKTOP_DOWN_HOLD_MS,
+    settle,
+  };
 }
 
 export const SAMPLE_MS = 500;
 export const WINDOW_SEC = 2;
+/** Mobile: how long the mean must stay under `down` before a drop. */
 export const DOWN_HOLD_MS = 2000;
+/** Desktop: longer than `WINDOW_SEC`, so a frame that stays in the window cannot fill the hold alone. */
+export const DESKTOP_DOWN_HOLD_MS = 3000;
 export const UP_HOLD_MS = 6000;
 export const COOLDOWN_MS = 3000;
 export const WARMUP_MS = 5000;
@@ -247,7 +283,7 @@ export const BACKOFF_MAX_MS = 480000;
  * mean once the cooldown ends is not at least `min(before x this, th.settle)` (settle: the display
  * keeps up with T, so a drop capped by the refresh rate still counts), the drop is undone and no
  * drop goes below that stage until the FPS clears `up` (the cap is gone) or falls to `FLOOR_LOSS`
- * of the FPS at the undo for `DOWN_HOLD_MS` (something else got slower: dropping is tried again,
+ * of the FPS at the undo for the down hold (something else got slower: dropping is tried again,
  * and checked again).
  */
 export const DROP_GAIN = 1.1;
@@ -281,8 +317,12 @@ export interface QualityState {
 }
 
 export type QualityEvent =
-  /** `forced`: the `?perf` toggle's FPS, not a measurement; a drop's effect is not checked. */
-  | { type: 'sample'; t: number; fps: number; forced?: boolean; pixels?: number }
+  /**
+   * `fps`: the mean over the window. `slowFps`: its median frame's rate, which desktop uses to judge
+   * slowness and a drop's effect (mobile ignores it). `forced`: the `?perf` toggle's FPS, not a
+   * measurement; a drop forced this way is not checked.
+   */
+  | { type: 'sample'; t: number; fps: number; slowFps?: number; forced?: boolean; pixels?: number }
   /** T from the warmup's refresh tally. Mobile ignores it. */
   | { type: 'target'; frameMs: number }
   | { type: 'hidden'; t: number }
@@ -333,8 +373,21 @@ function higher(stages: readonly number[], stage: number): number | null {
 /** The single place that decides the stage. */
 export function stepQuality(s: QualityState, e: QualityEvent, ladder: Ladder, tier: Tier): QualityState {
   switch (e.type) {
-    case 'hidden':
-      return { ...s, ...NO_TIMERS, hidden: true, dropCheck: null };
+    case 'hidden': {
+      // Hiding inside the cooldown ends the check; the drop stands, so a desktop dpr drop is locked.
+      const c = s.dropCheck;
+      const lock =
+        tier === 'desktop' && c !== null && (ladder.dpr[c.from] ?? 1) > (ladder.dpr[s.stage] ?? 1)
+          ? { stage: c.from, pixels: c.pixels }
+          : null;
+      return {
+        ...s,
+        ...NO_TIMERS,
+        hidden: true,
+        dropCheck: null,
+        locks: lock ? [...s.locks, lock] : s.locks,
+      };
+    }
     case 'visible':
       return {
         ...s,
@@ -359,19 +412,21 @@ export function stepQuality(s: QualityState, e: QualityEvent, ladder: Ladder, ti
     case 'post':
       return e.level > s.post ? { ...s, post: Math.min(e.level, POST_OFF) } : s;
     case 'sample':
-      return sample(s, e.t, e.fps, e.forced === true, e.pixels, ladder, thresholdsFor(tier, s.frameMs));
+      return sample(s, e, tier, ladder, thresholdsFor(tier, s.frameMs));
   }
 }
 
 function sample(
   s: QualityState,
-  t: number,
-  fps: number,
-  forced: boolean,
-  pixels: number | undefined,
+  e: Extract<QualityEvent, { type: 'sample' }>,
+  tier: Tier,
   ladder: Ladder,
   th: Thresholds,
 ): QualityState {
+  const { t, fps, pixels } = e;
+  const forced = e.forced === true;
+  // Desktop judges slowness and a drop's effect by the median frame; mobile keeps the mean.
+  const slowFps = tier === 'desktop' ? (e.slowFps ?? fps) : fps;
   if (s.hidden || t < s.ignoreUntil || !Number.isFinite(fps)) return { ...s, ...NO_TIMERS };
 
   // A lock goes when the render pixels have shrunk enough (a lock with no pixels never does).
@@ -388,20 +443,20 @@ function sample(
   // While ups are blocked (or the stage above is locked) their holds do not run: once unblocked, a
   // full hold is needed again.
   const upBlocked = t < s.upBlockedUntil || locked;
-  const belowSince = fps < th.down ? (s.belowSince ?? t) : null;
+  const belowSince = slowFps < th.down ? (s.belowSince ?? t) : null;
   const aboveSince = !upBlocked && fps > th.up ? (s.aboveSince ?? t) : null;
   const calmSince = !upBlocked && fps >= probeLevel ? (s.calmSince ?? t) : null;
   const degradedSince = s.floor !== null && fps < s.floor.fps * FLOOR_LOSS ? (s.degradedSince ?? t) : null;
-  const lifted = fps > th.up || (degradedSince !== null && t - degradedSince >= DOWN_HOLD_MS);
+  const lifted = fps > th.up || (degradedSince !== null && t - degradedSince >= th.downHoldMs);
   const floor = lifted ? null : s.floor;
   const next = { ...s, belowSince, aboveSince, calmSince, floor, degradedSince: floor ? degradedSince : null };
   if (t - s.lastChangeAt < COOLDOWN_MS) return next;
 
   if (s.dropCheck !== null) {
     const { from, fps: before, pixels: dropPixels } = s.dropCheck;
-    if (forced || fps >= Math.min(before * DROP_GAIN, th.settle)) {
-      // A kept drop that gave up resolution is not gone back to until the render pixels shrink.
-      const lock = !forced && (ladder.dpr[from] ?? 1) > (ladder.dpr[s.stage] ?? 1);
+    if (forced || slowFps >= Math.min(before * DROP_GAIN, th.settle)) {
+      // On desktop a kept drop that gave up resolution is not gone back to until the render pixels shrink.
+      const lock = tier === 'desktop' && !forced && (ladder.dpr[from] ?? 1) > (ladder.dpr[s.stage] ?? 1);
       return {
         ...next,
         dropCheck: null,
@@ -414,7 +469,7 @@ function sample(
 
   const down = lower(ladder.stages, s.stage);
   const floored = floor !== null && s.stage >= floor.stage;
-  const slow = belowSince !== null && t - belowSince >= DOWN_HOLD_MS;
+  const slow = belowSince !== null && t - belowSince >= th.downHoldMs;
   // Post-processing steps: N8AO before any stage, Bloom and the composer once the stages are spent.
   // Never checked or undone (a stall either way); the resolution timers start over after one.
   if (slow && (s.post === POST_FULL || (s.post < POST_OFF && down === null && !floored))) {
@@ -430,7 +485,7 @@ function sample(
       lastUpAt: -Infinity,
       upBlockedUntil: failedUp ? t + s.backoffMs : s.upBlockedUntil,
       backoffMs: failedUp ? Math.min(s.backoffMs * 2, BACKOFF_MAX_MS) : s.backoffMs,
-      dropCheck: { from: s.stage, fps, pixels: pixels ?? null },
+      dropCheck: forced ? null : { from: s.stage, fps: slowFps, pixels: pixels ?? null },
     };
   }
 
