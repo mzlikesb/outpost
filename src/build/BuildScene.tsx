@@ -36,7 +36,7 @@ import { ground } from './groundPick';
 const DRACO = '/draco/';
 const LONG_PRESS_MS = 450;
 /** Top-down camera of variant c: height above the ground and how far from straight down. */
-const TOP_DISTANCE = 26;
+const TOP_DISTANCE = 34;
 const TOP_POLAR = 0.12;
 /** Where the top-down camera first looks: the buildable cell nearest the south of the base. */
 const TOP_START = BUILDABLE_CELLS.reduce((best, c) => {
