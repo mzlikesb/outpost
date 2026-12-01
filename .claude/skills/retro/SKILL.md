@@ -33,7 +33,7 @@ scripts/pr-stats.sh N     # 열림→머지 분, Codex·neon·Approve·CI 실패
 
 ## 4. 머지 후 정리
 
-머지된 PR의 worktree와 브랜치를 정리한다. **내가 만든 것만** 건드린다(`AGENTS.md` 병렬 세션 규칙 4).
+머지된 PR의 worktree와 브랜치를 정리한다. 기본은 **내가 만든 것만** 건드린다(`AGENTS.md` 병렬 세션 규칙 4). 남이 만든 것도 PR이 `MERGED`로 확인되고(`gh pr view <번호> --json state`) worktree가 clean(`git -C <worktree> status --porcelain`이 비어 있음)이면 지워도 된다. 둘 중 하나라도 아니면 건드리지 않고 사용자에게 알린다.
 
 ```
 git worktree remove ../outpost-<주제>

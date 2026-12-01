@@ -283,7 +283,7 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
 1. **메인 체크아웃은 읽기 전용** — 조회·grep·`git log`와 main 동기화(`git switch main`, `git pull --ff-only`)만. 다른 브랜치로 전환·커밋·리셋 금지. 메인 체크아웃은 `main`을 따라가고 훅은 그 버전이 돈다. 릴리스 머지 후 동기화하지 않으면 옛 훅이 돈다. `dev`에만 들어간 하네스 변경은 아직 돌지 않는다
 2. **모든 브랜치 작업은 전용 worktree에서**: `git worktree add ../outpost-<주제> -b <브랜치> origin/dev` → 작업 → PR(`--base dev`) → `git worktree remove`. worktree 안에서 `npm ci`를 따로 한다
 3. **착수 전 클레임**: 브랜치를 먼저 push해서 자리를 잡고 시작한다. `git worktree list`와 `git branch -r`로 다른 세션의 작업 위치를 먼저 확인한다
-4. **남의 것 불가침**: 내가 만들지 않은 브랜치·미커밋 변경·worktree는 건드리지 않는다(리셋·체크아웃·스태시 금지). 이상하면 사용자에게 보고한다
+4. **남의 것 불가침**: 내가 만들지 않은 브랜치·미커밋 변경·worktree는 건드리지 않는다(리셋·체크아웃·스태시 금지). 이상하면 사용자에게 보고한다. 예외: PR이 `MERGED`로 확인되고(`gh pr view <번호> --json state`) worktree가 clean(`git -C <worktree> status --porcelain`이 비어 있음)이면, 그 worktree와 로컬 브랜치는 누구나 지워도 된다
 5. **머지 후 rebase**: 내 브랜치가 오래되면 `git fetch && git rebase origin/dev`
 
 나누는 기준:
