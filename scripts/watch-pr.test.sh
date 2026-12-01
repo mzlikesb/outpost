@@ -34,6 +34,12 @@ cat >"$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 n=$(cat "$FAKE/n" 2>/dev/null || echo 0)
 case "$*" in
+  *check-runs*)
+    # Applies the script's own --jq to this poll's check-runs JSON (default: none).
+    jqx=; prev=
+    for a in "$@"; do [ "$prev" = --jq ] && jqx=$a; prev=$a; done
+    f="$FAKE/checks.$n"; [ -f "$f" ] || f=/dev/null
+    { cat "$f"; [ -s "$f" ] || echo '{"check_runs":[]}'; } | jq -r "$jqx" ;;
   "repo view"*) echo o/r ;;
   *"--json state"*)
     n=$((n + 1)); echo "$n" >"$FAKE/n"
@@ -67,4 +73,43 @@ FAKE_BASE=dev watch dev-context 1 'aaaaaaa1111 success codex-reviewed-dev'
 grep -q '리뷰 완료(codex-reviewed-dev success)' <<<"$WATCH_OUT" || { echo "FAIL dev context name"; fail=1; }
 FAKE_BASE=dev watch dev-ignores-main-context 0 'aaaaaaa1111 success codex-reviewed'
 watch main-ignores-dev-context 0 'aaaaaaa1111 success codex-reviewed-dev'
+
+# CI failure alerts: each poll is "<head sha>|<check_runs JSON array>". Every conclusion GitHub
+# uses is in the inputs (in progress = null); only failure and timed_out alert, once per SHA+check.
+ci() { # ci <name> <want-count-of-ci-lines> <polls...>
+  local name=$1 want=$2 out got i=0 poll; shift 2
+  export FAKE="$tmp/ci-$name"; mkdir -p "$FAKE"; rm -f "$FAKE/n" "$FAKE"/checks.*
+  : >"$FAKE/steps"
+  for poll in "$@"; do
+    i=$((i + 1))
+    echo "${poll%%|*} none" >>"$FAKE/steps"
+    printf '{"check_runs":%s}\n' "${poll#*|}" >"$FAKE/checks.$i"
+  done
+  out=$(PATH="$tmp/bin:$PATH" bash ./watch-pr.sh 7 0 2>&1)
+  got=$(grep -c ' check \[ci\] ' <<<"$out")
+  if [ "$got" = "$want" ]; then echo "ok   ci $name ($got)"; else echo "FAIL ci $name: $got lines (want $want)"; echo "$out"; fail=1; fi
+  CI_OUT=$out
+}
+run() { printf '{"name":"%s","status":"%s","conclusion":%s,"html_url":"https://g/%s"}' "$1" "$2" "$3" "$1"; }
+all_states="[$(run ci completed '"success"'),$(run pr-check completed '"failure"'),$(run actionlint completed '"timed_out"'),$(run deploy completed '"cancelled"'),$(run lint completed '"neutral"'),$(run e2e completed '"skipped"'),$(run gate completed '"action_required"'),$(run slow in_progress null),$(run queued queued null),$(run stale completed '"stale"')]"
+ci none 0 'aaaaaaa1111|[]'
+ci passing 0 "aaaaaaa1111|[$(run ci completed '"success"'),$(run pr-check in_progress null)]"
+ci all-states 2 "aaaaaaa1111|$all_states"
+grep -q 'PR#7 check \[ci\] pr-check failure (head aaaaaaa) — https://g/pr-check' <<<"$CI_OUT" || { echo "FAIL ci line format"; fail=1; }
+grep -q 'actionlint timed_out' <<<"$CI_OUT" || { echo "FAIL ci timed_out"; fail=1; }
+# in progress, then failed: one alert when it lands.
+ci lands-later 1 "aaaaaaa1111|[$(run ci in_progress null)]" "aaaaaaa1111|[$(run ci completed '"failure"')]"
+# Same SHA and check across polls (and a rerun failing again): one alert.
+ci dedupe 1 "aaaaaaa1111|[$(run ci completed '"failure"')]" "aaaaaaa1111|[$(run ci completed '"failure"')]" \
+  "aaaaaaa1111|[$(run ci in_progress null)]" "aaaaaaa1111|[$(run ci completed '"failure"')]"
+# Same check failing on a new SHA alerts again; a second check on the old SHA is its own alert.
+ci newsha 3 "aaaaaaa1111|[$(run ci completed '"failure"')]" \
+  "aaaaaaa1111|[$(run ci completed '"failure"'),$(run pr-check completed '"failure"')]" \
+  "bbbbbbb2222|[$(run ci completed '"failure"')]"
+grep -q 'ci failure (head bbbbbbb)' <<<"$CI_OUT" || { echo "FAIL ci new sha"; fail=1; }
+# A fixed check on the same SHA says nothing more; the codex line still comes on its own.
+ci fixed 1 "aaaaaaa1111|[$(run ci completed '"failure"')]" "aaaaaaa1111|[$(run ci completed '"success"')]"
+# Control characters in a name do not break the line.
+ci ctrl-name 1 'aaaaaaa1111|[{"name":"bad\tname\nx","conclusion":"failure","html_url":"https://g/b"}]'
+grep -q 'check \[ci\] bad name x failure' <<<"$CI_OUT" || { echo "FAIL ci ctrl name"; echo "$CI_OUT"; fail=1; }
 exit $fail

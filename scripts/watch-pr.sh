@@ -3,6 +3,8 @@
 # Meant to run under Claude Code's Monitor tool: each stdout line is an event.
 # Also reports once per head SHA when the codex-reviewed commit status turns success
 # (Codex edits its summary and reacts instead of commenting when it finds nothing).
+# Also reports a failed CI check on the head SHA (check-runs conclusion failure or timed_out):
+# one line with the check name and its log URL, once per SHA and check name.
 # Skips the agent account's own comments; neon reviews (fixed header) are reported.
 # Exits when the PR is merged or closed.
 # Usage: scripts/watch-pr.sh <pr-number> [interval-seconds]
@@ -67,6 +69,18 @@ while true; do
       echo "k$head" >>"$seen"
       echo "PR#$pr status [codex] head ${head:0:7} 리뷰 완료($ctx success)"
     fi
+
+    # Failed checks. Names are cleaned to one short line; a rerun failing again on the same SHA stays quiet.
+    while IFS=$'\t' read -r name concl url; do
+      [ -n "$name" ] || continue
+      key="x$head:$name"
+      grep -qxF "$key" "$seen" && continue
+      echo "$key" >>"$seen"
+      echo "PR#$pr check [ci] $name $concl (head ${head:0:7}) — $url"
+    done < <(gh api --paginate "repos/$repo/commits/$head/check-runs?per_page=100" \
+      --jq '.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out")
+        | [((.name // "") | gsub("[[:cntrl:]]+"; " ") | .[0:80]), .conclusion, (.html_url // .details_url // "")] | @tsv' \
+      2>/dev/null || true)
   fi
 
   while IFS=$'\t' read -r id login url body; do
