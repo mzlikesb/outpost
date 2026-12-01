@@ -236,7 +236,7 @@ describe('createQualityLoop, frame-time target and locks (011 C)', () => {
     runTo(WARMUP_MS, 120);
     expect(state()?.frameMs).toBeCloseTo(1000 / 120, 6);
     expect(decisions[0]).toBe('target T 8.3 ms (120 Hz)');
-    // The 2 s window's trimmed mean turns to the 60 fps side partway into it, then the 3 s hold.
+    // The 2 s window's clamped mean turns to the 60 fps side partway into it, then the 3 s hold.
     runTo(WARMUP_MS + DESKTOP_DOWN_HOLD_MS + 3000, 60);
     expect(useQuality.getState().stage).toBeGreaterThan(0);
   });
@@ -345,7 +345,7 @@ describe('createQualityLoop, one-off hitches and sustained slowness on desktop (
     };
   }
 
-  it.each([200, 300, 500])('a single %d ms hitch at 60 fps drops nothing and locks nothing', (ms) => {
+  it.each([200, 300, 500, 1000])('a single %d ms hitch at 60 fps drops nothing and locks nothing', (ms) => {
     expect(hitchRun(ms)).toEqual({ stage: 0, locks: [] });
   });
   it('sustained 55.4 fps (just under 1000 / (T x 1.08)) drops and locks; 55.7 fps holds', () => {
@@ -364,11 +364,22 @@ describe('createQualityLoop, one-off hitches and sustained slowness on desktop (
       return Math.floor((i * pct) / 100) > Math.floor(((i - 1) * pct) / 100) ? 1000 / 30 : 1000 / 60;
     };
   };
-  it.each([20, 30, 45])('vsync-quantized frames with %d percent at 33 ms drop a stage', (pct) => {
+  it.each([8, 10, 20, 30, 45])('vsync-quantized frames with %d percent at 33 ms drop a stage', (pct) => {
     // The drop is tried (then undone and floored: the frames stay quantized whatever the stage).
     expect(hitchRun(null, quantizedFrames(pct), 30000).maxStage).toBeGreaterThan(0);
   });
-  it('vsync-quantized frames with 10 % at 33 ms hold (all trimmed)', () => {
-    expect(hitchRun(null, quantizedFrames(10), 60000)).toEqual({ stage: 0, locks: [] });
+  it('vsync-quantized frames with 7 % at 33 ms (~56.1 fps) hold', () => {
+    expect(hitchRun(null, quantizedFrames(7), 60000)).toEqual({ stage: 0, locks: [] });
+  });
+  it.each([5, 10, 14])('%d hitches of 200 ms, 150 ms apart, drop nothing', (k) => {
+    const at = Array.from({ length: k }, (_, j) => 20000 + j * 150);
+    let clock = 0;
+    const r = hitchRun(null, () => {
+      const hit = at.some((a) => clock < a && clock + 1000 / 60 >= a);
+      const d = hit ? 200 : 1000 / 60;
+      clock += d;
+      return d;
+    });
+    expect(r).toEqual({ stage: 0, locks: [] });
   });
 });

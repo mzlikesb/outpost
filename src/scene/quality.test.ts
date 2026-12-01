@@ -11,7 +11,7 @@ import {
   UP_HOLD_MS,
   WARMUP_MS,
   BASE_FRAME_MS,
-  DESKTOP_TRIM,
+  DESKTOP_CLAMP,
   REFRESH_SHARE,
   REFRESH_TOLERANCE,
   RefreshTally,
@@ -999,8 +999,8 @@ describe('stepQuality: tab hidden and shown again (R5)', () => {
   });
 });
 
-describe('stepQuality: desktop judges slowness by slowFps (the trimmed mean, QA #145)', () => {
-  /** Samples with a mean (`fps`) and a trimmed mean (`slowFps`). */
+describe('stepQuality: desktop judges slowness by slowFps (the 2T-clamped mean, QA #145)', () => {
+  /** Samples with a mean (`fps`) and a clamped mean (`slowFps`). */
   function runSlow(start: QualityState, from: number, to: number, mean: number, slow: number, tier: Tier = 'desktop') {
     let state = start;
     const changes: [number, number][] = [];
@@ -1012,10 +1012,10 @@ describe('stepQuality: desktop judges slowness by slowFps (the trimmed mean, QA 
     return { state, changes };
   }
 
-  it('a low mean from one long frame is not slow when the trimmed mean is on time', () => {
+  it('a low mean from one long frame is not slow when the clamped mean is on time', () => {
     expect(runSlow(ready(), T0, T0 + 30000, 45, 60).changes).toEqual([]);
   });
-  it('a slow trimmed mean drops after the 3 s hold, even when the mean looks fine', () => {
+  it('a slow clamped mean drops after the 3 s hold, even when the mean looks fine', () => {
     expect(runSlow(ready(), T0, T0 + 3100, 60, 55.5).changes).toEqual([[T0 + 3000, 1]]);
   });
   it('the effect check also reads slowFps: a drop whose slowFps reaches the cap is kept and locked', () => {
@@ -1070,7 +1070,9 @@ describe('stepQuality: mobile has no dpr locks (plan C.2, QA #145)', () => {
   });
 });
 
-describe('FpsMeter.trimmedFps (desktop slowness, QA #145)', () => {
+describe('FpsMeter.clampedFps (desktop slowness, QA #145)', () => {
+  const T = BASE_FRAME_MS / 1000;
+  const CAP = DESKTOP_CLAMP * T;
   /** Pushes `short` 60 Hz and `long` 30 Hz intervals spread evenly (16.7 / 33.3 ms vsync quantization). */
   function quantized(short: number, long: number): FpsMeter {
     const m = new FpsMeter();
@@ -1079,51 +1081,60 @@ describe('FpsMeter.trimmedFps (desktop slowness, QA #145)', () => {
     for (let i = 0; i < total; i++) {
       const wantLong = Math.floor(((i + 1) * long) / total);
       if (wantLong > placed) {
-        m.push(1 / 30);
+        m.push(2 * T);
         placed += 1;
-      } else m.push(1 / 60);
+      } else m.push(T);
     }
     return m;
   }
+  const slowLine = thresholdsFor('desktop', BASE_FRAME_MS).down;
 
-  it('the trim is 10 %', () => {
-    expect(DESKTOP_TRIM).toBe(0.1);
+  it('each interval is capped at 2T', () => {
+    expect(DESKTOP_CLAMP).toBe(2);
   });
   it('is null when empty', () => {
-    expect(new FpsMeter().trimmedFps(2)).toBeNull();
+    expect(new FpsMeter().clampedFps(2, CAP)).toBeNull();
   });
-  it('one long frame among on-time frames is trimmed away (200, 300, 500 ms)', () => {
-    for (const hitch of [0.2, 0.3, 0.5]) {
+  it('a single 200, 500 or 1000 ms frame counts as one 2T frame: not slow', () => {
+    for (const hitch of [0.2, 0.5, 1]) {
       const m = new FpsMeter();
-      for (let i = 0; i < 100; i++) m.push(1 / 60);
+      for (let i = 0; i < 100; i++) m.push(T);
       m.push(hitch);
-      for (let i = 0; i < 20; i++) m.push(1 / 60);
-      expect(m.trimmedFps(2)).toBeCloseTo(60, 6);
-      expect(m.average(2)).toBeLessThan(55.6);
+      for (let i = 0; i < 20; i++) m.push(T);
+      const fps = m.clampedFps(2, CAP);
+      expect(fps).toBeGreaterThan(slowLine);
+      expect(m.average(2)).toBeLessThan(slowLine);
     }
   });
-  it('steady frames give their rate', () => {
-    const m = new FpsMeter();
-    for (let i = 0; i < 200; i++) m.push(1 / 55);
-    expect(m.trimmedFps(2)).toBeCloseTo(55, 6);
+  it('boundary: an interval of exactly 2T is kept as it is; 2T + 1 ms counts as 2T', () => {
+    const exact = new FpsMeter();
+    for (let i = 0; i < 60; i++) exact.push(CAP);
+    expect(exact.clampedFps(2, CAP)).toBeCloseTo(30, 6);
+    expect(exact.clampedFps(2, CAP)).toBeCloseTo(exact.average(2) ?? 0, 6);
+    const over = new FpsMeter();
+    for (let i = 0; i < 60; i++) over.push(CAP + 0.001);
+    expect(over.clampedFps(2, CAP)).toBeCloseTo(30, 6);
+    expect(over.average(2)).toBeLessThan(29.2);
   });
-  it('trim boundary: exactly 10 % long frames are all cut; one more stays in the mean', () => {
-    // 100 frames in the window (a window long enough to take them all).
-    expect(quantized(90, 10).trimmedFps(100)).toBeCloseTo(60, 6);
-    const over = quantized(89, 11).trimmedFps(100);
-    expect(over).toBeCloseTo(90 / (89 / 60 + 1 / 30), 6);
-    expect(over).toBeLessThan(60);
+  it('steady frames give their rate: 54 fps is slow, 56.1 is not', () => {
+    const at = (fps: number) => {
+      const m = new FpsMeter();
+      for (let i = 0; i < 200; i++) m.push(1 / fps);
+      return m.clampedFps(2, CAP) ?? 0;
+    };
+    expect(at(54)).toBeCloseTo(54, 6);
+    expect(at(54)).toBeLessThan(slowLine);
+    expect(at(56.1)).toBeGreaterThan(slowLine);
   });
-  it('vsync quantization: the slow line falls between 17 % and 18 % of 33 ms frames', () => {
-    // Trimmed mean at 60 Hz T: kept 90 of 100; slow under ~55.6 fps (18 ms).
-    const slowLine = thresholdsFor('desktop', BASE_FRAME_MS).down;
-    expect(quantized(83, 17).trimmedFps(100)).toBeGreaterThan(slowLine);
-    expect(quantized(82, 18).trimmedFps(100)).toBeLessThan(slowLine);
+  it('vsync quantization: 33 ms frames all count; the slow line is at 8 % (60 / 1.08), checked at 7.9 % and 8.1 %', () => {
+    // 1000 frames in the window (a window long enough to take them all).
+    expect(quantized(921, 79).clampedFps(100, CAP)).toBeGreaterThan(slowLine);
+    expect(quantized(919, 81).clampedFps(100, CAP)).toBeLessThan(slowLine);
+    expect(quantized(919, 81).clampedFps(100, CAP)).toBeCloseTo(60 / 1.081, 6);
   });
-  it('20, 30 and 45 % of 33 ms frames read as slow (a median would say 60)', () => {
-    const slowLine = thresholdsFor('desktop', BASE_FRAME_MS).down;
-    for (const pct of [20, 30, 45]) {
-      expect(quantized(100 - pct, pct).trimmedFps(100)).toBeLessThan(slowLine);
+  it('10, 20, 30 and 45 % of 33 ms frames read as slow (a median or a 10 % trim would not)', () => {
+    for (const pct of [10, 20, 30, 45]) {
+      expect(quantized(100 - pct, pct).clampedFps(100, CAP)).toBeLessThan(slowLine);
     }
   });
 });
