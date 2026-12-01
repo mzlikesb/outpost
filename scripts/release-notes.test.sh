@@ -25,15 +25,21 @@ commit() { # commit <subject> <file>...
   g add -A && g commit -q -m "$subject"
 }
 mkdir -p "$repo/.github"
+# CODEOWNERS covers only .github/; the harness list in the release body comes from
+# .github/harness-paths at the release head.
 cat >"$repo/.github/CODEOWNERS" <<'EOF'
 # comment
 /.github/ @mzlikesb
-/scripts/ @mzlikesb
-/AGENTS.md @mzlikesb
-/docs/templates/ @mzlikesb
-/wrangler.* @mzlikesb
-/tsconfig*.json @mzlikesb
-**/.oxlintrc* @mzlikesb
+EOF
+cat >"$repo/.github/harness-paths" <<'EOF'
+# comment
+/.github/
+/scripts/
+/AGENTS.md
+/docs/templates/
+/wrangler.*
+/tsconfig*.json
+**/.oxlintrc*
 EOF
 commit "chore: base" README.md
 g update-ref refs/remotes/origin/main HEAD
@@ -164,7 +170,8 @@ out=$(cd "$r2" && PATH="$tmp/bin:$PATH" bash "$script" --base trunk --head integ
 prs=$(grep -oE '^\| #[0-9]+' <<<"$out" | tr -d '| ' | paste -sd' ' -)
 [ "$prs" = "#21 #12" ] && ok "after squash recovery only #21 #12" || bad "after squash recovery: $prs"
 
-# CODEOWNERS "*" does not cross "/" (only "**" does).
+# A release head without .github/harness-paths (an older range) falls back to CODEOWNERS.
+# Glob "*" does not cross "/" (only "**" does).
 r3="$tmp/r3"
 git init -q -b main "$r3"
 g3() { git -C "$r3" -c user.email=t@t -c user.name=t "$@"; }

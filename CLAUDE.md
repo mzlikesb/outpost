@@ -18,7 +18,7 @@ neon은 리뷰만 한다. **훅이 자동으로 부른다**(`scripts/hooks/neon-
 3. 실패하면 스크립트가 `skipped(사유)` 코멘트를 남긴다. PR 본문 `리뷰 기록` 표에 대상 SHA와 판정(또는 skipped)을 적고 다음 단계로 진행한다
 4. 아트/UX 크리틱은 플레이테스트 뒤에 `scripts/neon-art-critique.sh <PR 번호> <결과 폴더> [테스트한 SHA]`로 부른다(`playtest` 스킬 4단계). `agy`가 스크린샷 파일을 경로로 열어 보고, 결과는 `## neon art critique · <테스트한 SHA> · <결과 폴더 이름>` 코멘트로 올라간다. 이 머리줄은 훅이 막지 않으므로(훅 규칙을 늘리지 않는다) 직접 달지 말고 스크립트만 쓴다
 5. 플랜 리뷰 3턴 뒤에도 neon 지적이 오면 플랜을 다시 고치지 않고 `tasks.md`로 넘긴다(`AGENTS.md` 워크플로우의 3턴 규칙)
-6. small PR이 `src/scene/`·`src/ui/`·`src/index.css`를 바꿨으면 Preview 배포 뒤 `scripts/snapshot-critique.sh <PR 번호> [Preview URL] [SHA]`로 부른다(URL 생략 가능. 배포 봇의 `preview-url` 코멘트에서 URL과 배포 SHA를 읽고, 검증할 SHA(기본 PR head)와 앞 7자가 같을 때만 촬영한다. 다르면 20초 간격으로 최대 10분 기다리다 실패한다. URL을 주면 코멘트와 같아야 한다). 페르소나 없이 헤드리스 Chromium이 폰(390x844)·PC(1280x800) 스크린샷(첫 화면·고장 모듈 선택)을 찍어 `~/.local/share/outpost-playtests/pr-N-snap-<시각>/`에 두고 위 스크립트로 코멘트를 단다. production URL은 거절한다. playwright는 레포 밖(`~/.cache/outpost-snapshot`)에 설치한다
+6. small PR이 `src/scene/`·`src/ui/`·`src/index.css`를 바꿨으면 Preview 배포 뒤 `scripts/snapshot-critique.sh <PR 번호> [Preview URL] [SHA]`로 부른다(URL 생략 가능. 배포 봇의 `preview-url` 코멘트에서 URL과 배포 SHA를 읽고, 검증할 SHA(기본 PR head)와 앞 7자가 같을 때만 촬영한다. 다르면 20초 간격으로 최대 10분 기다리다 실패한다. URL을 주면 코멘트와 같아야 한다). 페르소나 없이 헤드리스 Chromium이 폰(390x844)·PC(1280x800) 스크린샷(첫 화면·고장 모듈 선택)을 찍어 `~/.local/share/outpost-playtests/pr-N-snap-<시각>/`에 두고 위 스크립트로 코멘트를 단다. 촬영하면서 캔버스 렌더(캔버스·WebGL 컨텍스트·페이지 오류·단색 화면)와 `?perf` 장면 드로우콜 상한을 확인하고, 하나라도 걸리면 코멘트 없이 실패한다(값은 결과 폴더 `run.json`). production URL은 거절한다. playwright는 레포 밖(`~/.cache/outpost-snapshot`)에 설치한다
 
 ## 역할별 스킬
 
@@ -31,10 +31,10 @@ neon은 리뷰만 한다. **훅이 자동으로 부른다**(`scripts/hooks/neon-
 
 ## PR 감시와 리뷰 반영
 
-GitHub 코멘트는 로컬 훅이 감지할 수 없다. 그래서 PR을 열거나 ready로 바꾸면 기획 에이전트가 Monitor 도구로 `scripts/watch-pr.sh <PR 번호>`를 띄워 둔다(1분 간격, PR이 머지·종료되면 스스로 끝난다). 새 코멘트·리뷰가 한 줄씩 알림으로 온다. Codex 판정 상태가 head에서 success가 되면 한 번 알린다(base `dev`는 `codex-reviewed-dev`, 릴리스 PR은 `codex-reviewed`).
+GitHub 코멘트는 로컬 훅이 감지할 수 없다. 그래서 PR을 열거나 ready로 바꾸면 기획 에이전트가 Monitor 도구로 `scripts/watch-pr.sh <PR 번호>`를 띄워 둔다(1분 간격, PR이 머지·종료되면 스스로 끝난다). 새 코멘트·리뷰와 head SHA의 CI 체크 실패(`failure`·`timed_out`, 체크 이름과 로그 링크)가 한 줄씩 알림으로 온다. Codex 판정 상태가 head에서 success가 되면 한 번 알린다(base `dev`는 `codex-reviewed-dev`, 릴리스 PR은 `codex-reviewed`).
 
 - base `dev`의 small은 그 상태가 초록이면 사람 Approve 없이 자동 머지된다. 그래서 Codex 지적은 "막지 않음"으로 판단해도 무시하지 않는다. 반영해서 다시 리뷰받거나, 이슈로 넘기고 PR 코멘트에 근거를 남긴 뒤 사용자에게 Approve(탈출구)를 요청한다. 같은 head로 재리뷰를 요청해 통과시키려 하지 않는다
-- 사용자 Approve가 필요한 PR(large, 보호 경로를 건드린 small, 릴리스)은 Codex가 끝나면 "Approve·머지 가능" 코멘트를 단다
+- 사용자 Approve가 필요한 PR(large, `.github/`를 건드린 small, 릴리스)은 Codex가 끝나면 "Approve·머지 가능" 코멘트를 단다
 
 - **AI 리뷰(`[codex]`, `[neon]`)는 바로 반영**한다. 반영 후 push하고, PR 본문 리뷰 기록 표를 갱신하고, 코드가 바뀌었으면 새 SHA로 `@codex review`를 다시 요청한다
 - **사용자 코멘트(`[user]`)는 정리만** 한다(막는 문제·제안·질문). 반영은 사용자가 "리뷰 끝났어"라고 한 뒤에 한다

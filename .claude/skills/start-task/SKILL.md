@@ -45,7 +45,7 @@ git -C ../outpost-<주제> push -u origin <브랜치>
 
 1. 플랜·tasks·QA 리포트는 생략한다. 변경 이유와 검증 결과를 PR 본문에 쓴다.
 2. 구현·검증 뒤 **ready로** `--base dev`로 연다: 라벨 `size:small` + `stage:code-review`, 마일스톤, 본문 `관련 이슈`.
-3. 연 직후 `gh pr merge <번호> --auto --squash`로 auto-merge를 예약한다. 체크와 `codex-reviewed-dev`가 초록이면 Approve 없이 `dev`에 머지된다. 보호 경로(`AGENTS.md` CODEOWNERS 목록)를 건드렸으면 사용자 Approve를 기다리므로 Codex 뒤 "Approve·머지 가능" 코멘트를 단다.
+3. `gh pr merge <번호> --auto --squash`로 auto-merge를 예약한다. **`src/scene/`·`src/ui/`·`src/index.css`를 바꿨으면 4단계 크리틱이 끝난 뒤에 예약한다**(Codex가 PR이 열리자마자 리뷰해 크리틱 전에 머지될 수 있다, #153). 그 밖의 small은 연 직후 예약한다. 체크와 `codex-reviewed-dev`가 초록이면 Approve 없이 `dev`에 머지된다. `.github/`(`AGENTS.md` 보호 경로, CODEOWNERS)를 건드렸으면 사용자 Approve를 기다리므로 Codex 뒤 "Approve·머지 가능" 코멘트를 단다.
 4. `src/scene/`·`src/ui/`·`src/index.css`를 바꿨으면 Preview 배포 뒤 `scripts/snapshot-critique.sh <번호>`를 실행한다(배포 봇 코멘트의 배포 SHA가 head와 같을 때만 촬영하고, 다르면 최대 10분 기다린다). 지적은 반영하거나 `art-ux` 이슈로 올린다.
 5. 최종 SHA에 `@codex review`를 요청한다. 지적이 남아 있으면 자동 머지되지 않는다. 반영하거나, 이슈로 넘기고 근거를 코멘트한 뒤 사용자에게 Approve를 요청한다.
 

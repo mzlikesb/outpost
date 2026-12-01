@@ -1,20 +1,5 @@
 # Paths whose changes need the code owner's Approve, even into `dev` (0 required approvals).
+# Only .github/: workflows run from the PR branch, so a small PR could weaken its own checks.
+# Other harness paths run from main and are checked at the release (.github/harness-paths).
 # Same list as AGENTS.md "보호 경로 (CODEOWNERS)"; scripts/codeowners.test.sh compares them.
 /.github/ @mzlikesb
-/scripts/ @mzlikesb
-/AGENTS.md @mzlikesb
-/CLAUDE.md @mzlikesb
-/GEMINI.md @mzlikesb
-/.claude/ @mzlikesb
-/docs/templates/ @mzlikesb
-/wrangler.* @mzlikesb
-/package.json @mzlikesb
-/package-lock.json @mzlikesb
-/.nvmrc @mzlikesb
-/tsconfig*.json @mzlikesb
-/vite.config.* @mzlikesb
-/vitest.config.* @mzlikesb
-/vitest.workspace.* @mzlikesb
-**/.oxlintrc* @mzlikesb
-**/.prettierrc* @mzlikesb
-**/.prettierignore @mzlikesb
