@@ -62,4 +62,22 @@ if grep -q 'DEV_FLOW: ${{ vars.DEV_FLOW }}' pr-check.yml; then ok "pr-check read
 if ! grep -qF 'github.event.pull_request.head.sha' pr-check.yml && [ "$(grep -c 'uses: actions/checkout' pr-check.yml)" = 1 ] &&
   awk "/hashFiles\('judge\/scripts\/pr-check.sh'\) == ''/{f=1} f && /exit 1/{print; exit}" pr-check.yml | grep -q 'exit 1'
 then ok "pr-check fails when the default branch has no judge (no PR-copy fallback)"; else bad "pr-check still falls back to the PR's judge"; fi
+# #135: a passing pr-check re-runs the head's failed pr-check runs. Only the rerun job may
+# write to Actions, only for same-repo PRs, and the selector is the default branch's.
+pjob() { awk -v j="  $1:" '/^jobs:/{in_jobs=1; next} in_jobs && $0 == j {f=1; next} f && /^  [^ ]/{exit} f' pr-check.yml; }
+perms() { awk '/^ *permissions:/{f=1; next} f && /^ *[a-z-]+: [a-z]+$/{print; next} f{exit}'; }
+top_perms=$(awk '/^permissions:/{f=1; next} f && /^[^[:space:]]/{exit} f' pr-check.yml)
+rerun=$(pjob rerun-failed)
+if [ -n "$rerun" ] && ! grep -q 'actions: write' <<<"$top_perms" && ! grep -q 'actions: write' <<<"$(pjob pr-check)"
+then ok "pr-check judge has no Actions write permission"; else bad "Actions write reaches the judge (or no rerun-failed job)"; fi
+if [ "$(perms <<<"$rerun" | sed -E 's/^ +//')" = 'actions: write' ]
+then ok "rerun-failed job holds only actions: write"; else bad "rerun-failed permissions: $(perms <<<"$rerun" | tr '\n' ' ')"; fi
+if grep -qE '^    needs: pr-check$' <<<"$rerun" &&
+  grep -E '^    if:' <<<"$rerun" | grep -qF 'github.event.pull_request.head.repo.full_name == github.repository'
+then ok "rerun-failed runs after the judge passed, same-repo PRs only"; else bad "rerun-failed is not gated on the judge and same-repo"; fi
+if [ -n "$rerun" ] && ! grep -q 'uses: actions/checkout' <<<"$rerun" && ! grep -qE '\$\{\{ *needs\.' <<<"$(awk '/^ +run: \|/{f=1; next} f' <<<"$rerun")"
+then ok "rerun-failed checks out nothing and reads the run id through env"; else bad "rerun-failed checks out code or interpolates into its script"; fi
+if grep -qxE ' +scripts/pr-check-rerun\.jq' pr-check.yml && grep -qF 'jq -r -f judge/scripts/pr-check-rerun.jq' pr-check.yml &&
+  [ "$(grep -cF 'pr-check-rerun.jq' pr-check.yml)" = 3 ]
+then ok "rerun selector comes from the default branch checkout (judge/)"; else bad "rerun selector is not the default branch's"; fi
 exit "$fail"

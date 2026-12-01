@@ -21,6 +21,7 @@ on:
 permissions:
   pull-requests: read
   contents: read
+  actions: read
 
 # The job is short and changes nothing, so runs queue per PR instead of cancelling each other.
 # With cancel-in-progress the newest run could be the cancelled one and leave the required
@@ -39,6 +40,8 @@ jobs:
   pr-check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      rerun: ${{ steps.stale.outputs.rerun }}
     steps:
       # The default branch's rules, so a PR cannot loosen its own check. There is no fallback
       # to the PR's copy: if the default branch has no judge, the check fails (fail closed).
@@ -46,7 +49,9 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-          sparse-checkout: scripts/pr-check.sh
+          sparse-checkout: |
+            scripts/pr-check.sh
+            scripts/pr-check-rerun.jq
           sparse-checkout-cone-mode: false
           path: judge
       - if: hashFiles('judge/scripts/pr-check.sh') == ''
@@ -76,3 +81,47 @@ jobs:
             while IFS= read -r e; do echo "::error::$e"; done <<<"$out"
             exit 1
           fi
+      # Each event leaves its own pr-check run on the head, and branch protection counts all
+      # of them, so runs that failed before the Approve keep blocking after this one passed
+      # (#135). Pick the oldest failed run on this head for the next job to re-run; that run
+      # re-reads the PR, passes, and picks the next one. Never fails the judge.
+      - name: Pick a failed pr-check run on this head
+        id: stale
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ ! -f judge/scripts/pr-check-rerun.jq ]; then
+            echo "기본 브랜치에 선택 스크립트가 없어 건너뜀 (릴리스 뒤 동작)"; exit 0
+          fi
+          head=$(jq -r .head.sha pr.json)
+          gh api --paginate "repos/$REPO/actions/workflows/pr-check.yml/runs?head_sha=$head&per_page=100" \
+            --jq '.workflow_runs[]' | jq -s . > runs.json
+          id=$(jq -n --slurpfile runs runs.json --slurpfile pr pr.json --arg repo "$REPO" --argjson current "$RUN_ID" \
+            '{runs: $runs[0], head: $pr[0].head.sha, branch: $pr[0].head.ref, repo: $repo, current: $current}' |
+            jq -r -f judge/scripts/pr-check-rerun.jq)
+          if [[ "$id" =~ ^[0-9]+$ ]]; then echo "rerun=$id" >> "$GITHUB_OUTPUT"; echo "다시 돌릴 실행: $id"; fi
+
+  # Separate job so the Actions write token never reaches the judge. Fork PRs are skipped
+  # (their token is read-only anyway). No checkout: it only asks GitHub to re-run one run.
+  rerun-failed:
+    needs: pr-check
+    if: needs.pr-check.outputs.rerun != '' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Re-run the failed pr-check run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RERUN: ${{ needs.pr-check.outputs.rerun }}
+        run: |
+          set -euo pipefail
+          [[ "$RERUN" =~ ^[0-9]+$ ]] || { echo "::warning::잘못된 실행 id"; exit 0; }
+          gh api -X POST "repos/$REPO/actions/runs/$RERUN/rerun" ||
+            echo "::warning::실행 $RERUN 재실행 요청 실패 — 머지가 막히면 gh run rerun $RERUN"
