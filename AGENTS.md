@@ -109,7 +109,7 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
 목표 범위: 정상 경로는 서버가 검증하고, 계정을 바꾸려는 시도는 훅이 막는다. 사용자 컴퓨터에 `mzlikesb` 토큰이 있으므로 완전한 격리는 아니다.
 
 - 브랜치 보호(main): 필수 체크 `ci`·`pr-check`·`actionlint`(게이트를 만드는 워크플로 파일을 지키는 체크, #75), 필수 상태 `codex-reviewed`, Approve 1개 필수, 새 커밋 시 기존 Approve 해제, 마지막 push도 승인 필요, `enforce_admins` 켬(`--admin` 머지·main 직접 push 거절). 저장소 머지 방식은 squash와 merge commit 허용, rebase 끔(merge commit은 `dev → main` 릴리스 PR과 `main → dev` 복구 PR 전용, 플랜 010 C)
-- 브랜치 보호(dev, 통합 브랜치, 플랜 010 A): PR 필수, 필수 Approve 0, **코드 주인 리뷰 필수**(아래 보호 경로), 새 커밋 시 기존 Approve 해제, 필수 체크 `ci`·`pr-check`·`actionlint`·`codex-reviewed-dev`, `enforce_admins` 켬, 강제 push·삭제 금지. 두 브랜치 모두 필수 체크의 출처는 **GitHub Actions 앱**(app_id 15368)으로 묶는다. 쓰기 권한이 있는 계정이 commit status API로 직접 쓴 `success`는 인정되지 않는다(#130). 저장소 변수 `DEV_FLOW`가 `on`이면 `pr-check`가 dev·릴리스 규칙을 적용한다(`scripts/pr-check.sh`)
+- 브랜치 보호(dev, 통합 브랜치, 플랜 010 A): PR 필수, 필수 Approve 0, **코드 주인 리뷰 필수**(아래 보호 경로), 새 커밋 시 기존 Approve 해제, 필수 체크 `ci`·`pr-check`·`actionlint`·`codex-reviewed-dev`, `enforce_admins` 켬, 강제 push·삭제 금지, **룰셋으로 머지 방식은 squash만**(`main → dev` 복구 PR 때만 사용자가 잠시 해제, #142·#145에서 merge commit 머지가 두 번 나왔다). 두 브랜치 모두 필수 체크의 출처는 **GitHub Actions 앱**(app_id 15368)으로 묶는다. 쓰기 권한이 있는 계정이 commit status API로 직접 쓴 `success`는 인정되지 않는다(#130). 저장소 변수 `DEV_FLOW`가 `on`이면 `pr-check`가 dev·릴리스 규칙을 적용한다(`scripts/pr-check.sh`)
 - **승인 = 사용자의 GitHub Approve.** 에이전트 계정은 작성자라 자기 PR을 Approve할 수 없다(서버가 막음)
 - small(base `dev`): 에이전트가 PR을 ready로 열면서 `gh pr merge --auto --squash`로 예약한다 → 필수 체크와 `codex-reviewed-dev`가 초록이면 Approve 없이 자동 머지. 보호 경로를 건드린 PR은 코드 주인(사용자) Approve를 기다린다
 - large(base `dev`): 사용자가 Approve 후 직접 squash 머지. `dev`의 필수 Approve가 0이므로 `pr-check`가 head의 사용자 Approve를 확인한다(tasks 010 R1). 에이전트의 `gh pr merge`는 `--auto`(small만)와 `--disable-auto`만 훅이 허용한다
@@ -212,7 +212,7 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
 - **large**: 위 + 플랜 승인 + QA 통과 + (플레이 가능한 기능이 있는 PR이면) Preview 확인 + 사용자 Approve·`dev` 머지
 - **production 반영**: 릴리스 PR(Codex 리뷰, 사용자 Preview 확인·Approve·merge commit 머지)
 - 플레이 가능한 기능이 있는 PR은 Preview에서 페르소나 플레이테스트(`scripts/playtest.sh`)를 돌리고, 리포트·시간·토큰을 PR 코멘트로 남긴 뒤 **사용자가 폰·PC로 직접** Preview를 확인한다. large 구현 PR은 머지 전에 이 순서를 거친다: 페르소나 플레이테스트 → neon 아트 크리틱 → 사용자 실기. 같은 결과 폴더로 `scripts/neon-art-critique.sh`(neon 아트/UX 크리틱)를 돌려 PR 코멘트로 남긴다
-- `src/scene/`·`src/ui/`·`src/index.css`를 바꾼 **small PR**은 Codex 리뷰 전에 Preview 스크린샷(폰·PC) 아트 크리틱을 1회 돌려 PR 코멘트로 남긴다(`scripts/snapshot-critique.sh`, 절차는 `CLAUDE.md` neon 절. 페르소나 플레이테스트는 large만). 지적은 기획이 반영하거나 이슈로 올린다
+- `src/scene/`·`src/ui/`·`src/index.css`를 바꾼 **small PR**은 Codex 리뷰와 auto-merge 예약 전에 Preview 스크린샷(폰·PC) 아트 크리틱을 1회 돌려 PR 코멘트로 남긴다(`scripts/snapshot-critique.sh`, 절차는 `CLAUDE.md` neon 절. 페르소나 플레이테스트는 large만). 지적은 기획이 반영하거나 이슈로 올린다. Codex는 PR이 열리면 스스로 리뷰하므로, 이런 PR은 크리틱이 끝난 뒤에 auto-merge를 예약한다(#153에서 크리틱 전에 머지됐다)
 - 공통: 테스트 대상(서버 로직·UI 로직)은 테스트가 있다, 성능 예산 확인 결과를 PR 본문에 적는다, 리뷰 기록 표가 채워져 있다
 
 ### 외부 입력 (공개 레포)
