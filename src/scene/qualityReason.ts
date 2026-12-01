@@ -1,10 +1,19 @@
-import { DROP_GAIN, PROBE_MS, UP_HOLD_MS, type QualityEvent, type QualityState, type Thresholds } from './quality';
+import {
+  DROP_GAIN,
+  PROBE_MS,
+  UNLOCK_SHRINK,
+  UP_HOLD_MS,
+  thresholdsFor,
+  type QualityEvent,
+  type QualityState,
+  type Tier,
+} from './quality';
 
 /** `?perf`: one ladder decision with the numbers that caused it. */
 export interface Decision {
   /** `performance.now()` when it happened. */
   t: number;
-  kind: 'drop' | 'undo' | 'keep' | 'post' | 'up' | 'probe';
+  kind: 'drop' | 'undo' | 'keep' | 'post' | 'up' | 'probe' | 'target' | 'unlock';
   text: string;
 }
 
@@ -22,42 +31,67 @@ export function pushDecision(list: readonly Decision[], d: Decision): Decision[]
  * transition stays a pure function with no logging inside). Null when nothing was decided.
  * Stage numbers: higher is lower quality, so a drop goes 1 -> 2.
  */
+/** One decimal, so 55.5556 reads 55.6 and 60 reads 60. */
+const fmt = (n: number): string => String(Math.round(n * 10) / 10);
+const mp = (pixels: number): string => (pixels / 1e6).toFixed(2);
+
 export function explainStep(
   prev: QualityState,
   next: QualityState,
   e: QualityEvent,
-  th: Thresholds,
+  tier: Tier,
   t: number,
 ): Decision | null {
+  if (e.type === 'target') {
+    return {
+      t,
+      kind: 'target',
+      text: `target T ${fmt(next.frameMs)} ms (${Math.round(1000 / next.frameMs)} Hz)`,
+    };
+  }
   if (e.type === 'post') {
     return next.post > prev.post
       ? { t, kind: 'post', text: `post ${POST_STEP_NAMES[prev.post]} off (composer failed)` }
       : null;
   }
   if (e.type !== 'sample') return null;
-  const fps = Math.round(e.fps);
+  const th = thresholdsFor(tier, prev.frameMs);
+  const fps = fmt(e.fps);
   if (next.post > prev.post) {
-    return { t, kind: 'post', text: `post ${POST_STEP_NAMES[prev.post]} off fps ${fps}<${th.down}` };
+    return { t, kind: 'post', text: `post ${POST_STEP_NAMES[prev.post]} off fps ${fps}<${fmt(th.down)}` };
   }
   if (next.stage > prev.stage) {
-    return { t, kind: 'drop', text: `drop ${prev.stage}→${next.stage} fps ${fps}<${th.down}` };
+    return { t, kind: 'drop', text: `drop ${prev.stage}→${next.stage} fps ${fps}<${fmt(th.down)}` };
   }
   if (next.stage < prev.stage) {
     if (prev.dropCheck !== null) {
-      const need = Math.round(prev.dropCheck.fps * DROP_GAIN);
-      return { t, kind: 'undo', text: `undo drop ${prev.stage}→${next.stage}: gain<${DROP_GAIN} (fps ${fps}<${need})` };
+      const need = fmt(Math.min(prev.dropCheck.fps * DROP_GAIN, th.settle));
+      return { t, kind: 'undo', text: `undo drop ${prev.stage}→${next.stage}: fps ${fps}<${need}` };
     }
     const byThreshold = e.fps > th.up && prev.aboveSince !== null && e.t - prev.aboveSince >= UP_HOLD_MS;
     return byThreshold
-      ? { t, kind: 'up', text: `up ${prev.stage}→${next.stage} fps ${fps}>${th.up} for ${UP_HOLD_MS / 1000}s` }
+      ? { t, kind: 'up', text: `up ${prev.stage}→${next.stage} fps ${fps}>${fmt(th.up)} for ${UP_HOLD_MS / 1000}s` }
       : {
           t,
           kind: 'probe',
-          text: `probe up ${prev.stage}→${next.stage} fps ${fps}≥${(th.down + th.up) / 2} for ${PROBE_MS / 1000}s`,
+          text: `probe up ${prev.stage}→${next.stage} fps ${fps}≥${fmt((th.down + th.up) / 2)} for ${PROBE_MS / 1000}s`,
         };
   }
   if (prev.dropCheck !== null && next.dropCheck === null && !e.forced) {
-    return { t, kind: 'keep', text: `drop ${prev.dropCheck.from}→${prev.stage} kept: gain≥${DROP_GAIN} (fps ${fps})` };
+    const need = fmt(Math.min(prev.dropCheck.fps * DROP_GAIN, th.settle));
+    const added = next.locks.length > prev.locks.length ? next.locks[next.locks.length - 1] : undefined;
+    const lock = added ? `, lock stage ${added.stage}` : '';
+    return { t, kind: 'keep', text: `drop ${prev.dropCheck.from}→${prev.stage} kept: fps ${fps}≥${need}${lock}` };
+  }
+  if (next.locks.length < prev.locks.length) {
+    const freed = prev.locks.find((l) => !next.locks.includes(l));
+    if (freed && freed.pixels !== null && e.pixels !== undefined) {
+      return {
+        t,
+        kind: 'unlock',
+        text: `unlock stage ${freed.stage}: ${mp(e.pixels)} MP ≤ ${(1 - UNLOCK_SHRINK) * 100}% of ${mp(freed.pixels)} MP`,
+      };
+    }
   }
   return null;
 }

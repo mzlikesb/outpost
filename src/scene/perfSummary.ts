@@ -1,7 +1,7 @@
 import type { GpuReading } from './gpuTimer';
 import { PASS_KEYS, PASS_LABELS, type PerfToolsState } from './perfTools';
 import type { Decision } from './qualityReason';
-import type { QualityState } from './quality';
+import { type QualityState } from './quality';
 
 const POST_NAMES = ['full', 'no-ao', 'no-bloom', 'off'];
 export const postName = (post: number): string => POST_NAMES[post] ?? String(post);
@@ -37,6 +37,8 @@ export function describeLadder(state: QualityState | null, now: number): string[
   if (!state) return ['ladder: not started'];
   const lines = [
     `ladder: stage ${state.stage} post ${postName(state.post)}${state.hidden ? ' (hidden)' : ''}`,
+    `target: T ${(Math.round(state.frameMs * 10) / 10).toFixed(1)} ms (${Math.round(1000 / state.frameMs)} Hz)`,
+    `locks: ${state.locks.length ? state.locks.map((l) => `stage ${l.stage} @ ${l.pixels === null ? '?' : (l.pixels / 1e6).toFixed(2)} MP`).join(', ') : 'none'}`,
     `floor: ${state.floor ? `stage ${state.floor.stage} @ ${Math.round(state.floor.fps)} fps` : 'none'}`,
     `dropCheck: ${state.dropCheck ? `from ${state.dropCheck.from} @ ${Math.round(state.dropCheck.fps)} fps` : 'none'}`,
     `below ${state.belowSince === null ? '-' : s1(now - state.belowSince) + 's'}` +
