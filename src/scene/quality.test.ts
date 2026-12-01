@@ -76,8 +76,22 @@ describe('detectTier', () => {
 });
 
 describe('buildLadder', () => {
-  it('desktop at device dpr 2 uses every stage', () => {
-    expect(buildLadder('desktop', 2)).toEqual({ stages: [0, 1, 2, 3, 4], dpr: [2, 1.25, 1, 1, 1] });
+  // 011 A: the desktop top is 1.5 (it was 2), so a Retina laptop goes 1.5 -> 1.25 -> 1.
+  it('desktop at device dpr 2 tops out at 1.5 and uses every stage', () => {
+    expect(buildLadder('desktop', 2)).toEqual({ stages: [0, 1, 2, 3, 4], dpr: [1.5, 1.25, 1, 1, 1] });
+  });
+  it('desktop at device dpr 3 still tops out at 1.5', () => {
+    expect(buildLadder('desktop', 3)).toEqual({ stages: [0, 1, 2, 3, 4], dpr: [1.5, 1.25, 1, 1, 1] });
+  });
+  it('desktop at device dpr 1.5 is the same ladder (top equals the cap, nothing skipped)', () => {
+    expect(buildLadder('desktop', 1.5)).toEqual({ stages: [0, 1, 2, 3, 4], dpr: [1.5, 1.25, 1, 1, 1] });
+  });
+  it('desktop just above and below the 1.5 top', () => {
+    expect(buildLadder('desktop', 1.51).dpr[0]).toBe(1.5);
+    expect(buildLadder('desktop', 1.49)).toEqual({ stages: [0, 1, 2, 3, 4], dpr: [1.49, 1.25, 1, 1, 1] });
+  });
+  it('mobile is unchanged: 1.5 top on a dpr 2 phone', () => {
+    expect(buildLadder('mobile', 2)).toEqual({ stages: [0, 1, 2, 3, 4], dpr: [1.5, 1.25, 1, 1, 1] });
   });
   it('mobile tops out at 1.5 even on a dpr 3 phone', () => {
     expect(buildLadder('mobile', 3)).toEqual({ stages: [0, 1, 2, 3, 4], dpr: [1.5, 1.25, 1, 1, 1] });

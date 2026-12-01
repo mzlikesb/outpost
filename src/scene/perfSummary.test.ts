@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { PERF_SNAPSHOT, describeGpu, describeLadder, formatPerfSummary, type PerfSnapshot } from './perfSummary';
+import {
+  GPU_WARN_TEXT,
+  PERF_SNAPSHOT,
+  describeGpu,
+  describeLadder,
+  formatPerfSummary,
+  type PerfSnapshot,
+} from './perfSummary';
 import { POST_FULL, initialQuality } from './quality';
 import { usePerfTools } from './perfTools';
 
@@ -19,6 +26,7 @@ const snap: PerfSnapshot = {
     ],
   },
   gpuSupported: true,
+  gpuWarn: false,
   draws: { scene: 80, post: 22, tris: 120000 },
   programs: 30,
   quality: { stage: 1, tier: 'desktop', post: 1 },
@@ -58,6 +66,54 @@ describe('formatPerfSummary', () => {
 
   it('a supported timer with no reading yet is not "none"', () => {
     expect(describeGpu(null, true)[0]).toContain('reading');
+  });
+});
+
+describe('GPU timer warning (011 D)', () => {
+  const t = usePerfTools.getInitialState();
+  const reading = { frameMs: 40, segments: [{ name: 'scene', ms: 30 }] };
+
+  it('the warning text is the plan wording', () => {
+    expect(GPU_WARN_TEXT).toBe('GPU 타이머 부정확 — 끄고 켜서 비교');
+  });
+
+  it('goes right under the GPU line, before the segments', () => {
+    expect(describeGpu(reading, true, true)).toEqual([
+      'GPU 40.00 ms/frame (부정확)',
+      GPU_WARN_TEXT,
+      '  scene 30.00 ms',
+    ]);
+  });
+
+  it('goes under "reading..." too', () => {
+    expect(describeGpu(null, true, true)).toEqual(['GPU: reading...', GPU_WARN_TEXT]);
+  });
+
+  it('is absent when off (the default) and without a timer', () => {
+    expect(describeGpu(reading, true)).not.toContain(GPU_WARN_TEXT);
+    expect(describeGpu(reading, true, false)).not.toContain(GPU_WARN_TEXT);
+    expect(describeGpu(null, false, true)).toEqual(['GPU timer: none (frame interval and CPU ms only)']);
+  });
+
+  // 011 D: the copied summary says whether the GPU timer warning was on.
+  it('says the GPU timer warning is off', () => {
+    const text = formatPerfSummary(snap, t, null, [], 0);
+    expect(text).toContain('GPU timer warning: off');
+    expect(text).not.toContain(GPU_WARN_TEXT);
+    expect(text).not.toContain('(부정확)');
+  });
+
+  it('says the GPU timer warning is on, with the warning under the GPU line', () => {
+    const text = formatPerfSummary({ ...snap, gpuWarn: true }, t, null, [], 0);
+    expect(text).toContain('GPU timer warning: on');
+    // QA 제안 3: the copied value is marked, so an old reading under the warning is not read as true.
+    expect(text).toContain('GPU 19.50 ms/frame (부정확)\n' + GPU_WARN_TEXT + '\n');
+  });
+
+  it('without a GPU timer there is no warning line', () => {
+    const text = formatPerfSummary({ ...snap, gpu: null, gpuSupported: false, gpuWarn: true }, t, null, [], 0);
+    expect(text).not.toContain('GPU timer warning');
+    expect(text).not.toContain(GPU_WARN_TEXT);
   });
 
   it('has no snapshot before the HUD ran', () => {

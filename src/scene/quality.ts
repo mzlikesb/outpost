@@ -26,8 +26,8 @@ export function detectTier({ coarsePointer, width, height }: TierInput): Tier {
 /** Shadow map size per tier; never changed at runtime (a new render target recompiles). */
 export const SHADOW_MAP_SIZE: Record<Tier, number> = { desktop: 2048, mobile: 1024 };
 
-/** Stage 0 dpr per tier; stages 1 and 2 are fixed. Stages 3 and 4 keep stage 2's dpr. */
-const TOP_DPR: Record<Tier, number> = { desktop: 2, mobile: 1.5 };
+/** Stage 0 dpr per tier (011 A: desktop 1.5, it was 2); stages 1 and 2 are fixed. Stages 3 and 4 keep stage 2's dpr. */
+const TOP_DPR: Record<Tier, number> = { desktop: 1.5, mobile: 1.5 };
 const STEP_DPR = [1.25, 1] as const;
 export const LAST_STAGE = 4;
 

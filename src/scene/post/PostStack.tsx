@@ -140,7 +140,8 @@ export function PostStack({ post }: { post: number }) {
         aoRadius={1.6}
         intensity={2.2}
         distanceFalloff={1}
-        quality="medium"
+        // 011 B: low on every device.
+        quality="low"
         halfRes
       />
       {post < POST_NO_BLOOM && passes.bloom ? (
