@@ -3,8 +3,6 @@
  * stand. Shared by the server (`worker/state.ts` judges `place`) and the client (the ghost's colour),
  * so both judge with the same code. Nothing here reads `src/scene/`: the buildable cells are a
  * literal table, and `src/scene/buildCells.test.ts` recomputes it from the scene layout.
- *
- * The dev lead owns the signatures and `shared/build.test.ts`; bodies marked TODO are the dev task.
  */
 
 /** Edge of one grid cell (world units): the panel field's spacing. */
@@ -95,41 +93,41 @@ export type BuildRejectReason = PlaceRejectReason | 'gone';
 
 /** The cell a ground point (x, z) falls in (nearest centre). Never -0. */
 export function snapToCell(x: number, z: number): Cell {
-  throw new Error(`TODO ${x} ${z}`);
+  return { cx: Math.round(x / CELL) + 0, cz: Math.round(z / CELL) + 0 };
 }
 
 /** The centre of `c` on the ground. */
 export function cellCenter(c: Cell): { x: number; z: number } {
-  throw new Error(`TODO ${c.cx}`);
+  return { x: c.cx * CELL, z: c.cz * CELL };
 }
 
 /** True when `c` is in `BUILDABLE_CELLS` (integer coordinates only). */
 export function isBuildableCell(c: Cell): boolean {
-  throw new Error(`TODO ${c.cx}`);
+  return BUILDABLE_CELLS.some((b) => b.cx === c.cx && b.cz === c.cz);
 }
 
 export function isBuildKind(v: unknown): v is BuildKind {
-  throw new Error(`TODO ${String(v)}`);
+  return (BUILDABLE_KINDS as readonly unknown[]).includes(v);
 }
 
 /** 1-16 characters of `[A-Za-z0-9]` (plan 012 B.4). */
 export function isReqId(v: unknown): v is string {
-  throw new Error(`TODO ${String(v)}`);
+  return typeof v === 'string' && /^[A-Za-z0-9]{1,16}$/.test(v);
 }
 
 /** 1-64 characters of `[A-Za-z0-9-]` (a UUID fits; plan 012 B.7). */
 export function isPlacedId(v: unknown): v is string {
-  throw new Error(`TODO ${String(v)}`);
+  return typeof v === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(v);
 }
 
 /** Two cells' modules overlap: centres closer than `CONFLICT_DISTANCE`. The same cell conflicts with itself. */
 export function conflicts(a: Cell, b: Cell): boolean {
-  throw new Error(`TODO ${a.cx} ${b.cx}`);
+  return Math.hypot((a.cx - b.cx) * CELL, (a.cz - b.cz) * CELL) < CONFLICT_DISTANCE;
 }
 
 /** Cells of `BUILDABLE_CELLS` that conflict with none of `placed`, in table order. */
 export function freeCells(placed: readonly Cell[]): Cell[] {
-  throw new Error(`TODO ${placed.length}`);
+  return BUILDABLE_CELLS.filter((c) => !placed.some((p) => conflicts(c, p)));
 }
 
 /**
@@ -144,12 +142,22 @@ export function placeVerdict(
   cell: Cell,
   kind: unknown,
 ): PlaceVerdict {
-  throw new Error(`TODO ${placed.length} ${parts} ${blackout} ${cell.cx} ${String(kind)}`);
+  if (!isBuildableCell(cell) || !isBuildKind(kind)) return 'invalid';
+  if (placed.some((p) => conflicts(cell, p))) return 'occupied';
+  if (placed.length >= MAX_PLACED || freeCells(placed).length === 0) return 'full';
+  if (blackout) return 'blackout';
+  if (parts < 1) return 'noParts';
+  return 'ok';
 }
 
 /** One stored or received entry, or null when any field is malformed (`id`, `kind`, a cell in the table, `placedAt` finite and >= 0, `reqId`). */
 export function parsePlacedModule(v: unknown): PlacedModule | null {
-  throw new Error(`TODO ${String(v)}`);
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const { id, kind, cx, cz, placedAt, reqId } = v as Record<string, unknown>;
+  if (!isPlacedId(id) || !isBuildKind(kind) || !isReqId(reqId)) return null;
+  if (typeof cx !== 'number' || typeof cz !== 'number' || !isBuildableCell({ cx, cz })) return null;
+  if (typeof placedAt !== 'number' || !Number.isFinite(placedAt) || placedAt < 0) return null;
+  return { id, kind, cx, cz, placedAt, reqId };
 }
 
 /**
@@ -159,5 +167,13 @@ export function parsePlacedModule(v: unknown): PlacedModule | null {
  * `PlacedModule` fields.
  */
 export function sanitizePlaced(v: unknown): PlacedModule[] {
-  throw new Error(`TODO ${String(v)}`);
+  if (!Array.isArray(v)) return [];
+  const out: PlacedModule[] = [];
+  for (const item of v) {
+    if (out.length >= MAX_PLACED) break;
+    const m = parsePlacedModule(item);
+    if (!m || out.some((o) => o.id === m.id || conflicts(o, m))) continue;
+    out.push(m);
+  }
+  return out;
 }

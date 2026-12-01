@@ -24,6 +24,7 @@ import {
   type ModuleId,
   type SnapshotMessage,
 } from '../shared/protocol';
+import { placeVerdict, sanitizePlaced } from '../shared/build';
 import type { BuildKind, PlaceRejectReason, PlacedModule } from '../shared/build';
 import { PARTS_CAP, PART_EARLY_MS, PART_SLOT_MS, clampParts, partSlot } from '../shared/parts';
 
@@ -111,7 +112,25 @@ export function withPartDefaults(stored: BaseState, now: number): BaseState {
  * Returns `stored` itself when `placed` is an array and `sanitizePlaced` drops nothing from it.
  */
 export function withPlacedDefaults(stored: BaseState): BaseState {
-  throw new Error(`TODO ${stored.version}`);
+  const raw: unknown = (stored as Partial<BaseState>).placed;
+  const clean = sanitizePlaced(raw);
+  if (Array.isArray(raw) && clean.length === raw.length && clean.every((m, i) => sameModule(m, raw[i]))) {
+    return stored;
+  }
+  return { ...stored, placed: clean };
+}
+
+function sameModule(a: PlacedModule, b: unknown): boolean {
+  const o = b as Record<string, unknown>;
+  return (
+    Object.keys(o).length === 6 &&
+    a.id === o.id &&
+    a.kind === o.kind &&
+    a.cx === o.cx &&
+    a.cz === o.cz &&
+    a.placedAt === o.placedAt &&
+    a.reqId === o.reqId
+  );
 }
 
 /** What plans 003-005 stored under the old key `base`. Read once for migration, never written. */
@@ -153,6 +172,7 @@ export function initialState(instanceId: string, now: number, rng: Rng): BaseSta
     lastRepair: null,
     parts: 0,
     lastPartSlot: -1,
+    placed: [],
   };
 }
 
@@ -178,6 +198,7 @@ export function migrateLegacy(legacy: LegacyState, now: number, rng: Rng): BaseS
     lastRepair: null,
     parts: 0,
     lastPartSlot: -1,
+    placed: [],
   };
 }
 
@@ -360,7 +381,29 @@ export function place(
   rng: Rng,
   opts: BuildOptions,
 ): PlaceResult {
-  throw new Error(`TODO ${state.version} ${req.reqId} ${now} ${rng.rand()} ${opts.buildEnabled}`);
+  if (!opts.buildEnabled) return { kind: 'rejected', reason: 'invalid' };
+  if (state.placed.some((m) => m.reqId === req.reqId)) return { kind: 'duplicate' };
+  const verdict = placeVerdict(state.placed, state.parts, state.blackout !== null, req, req.kind);
+  if (verdict !== 'ok') return { kind: 'rejected', reason: verdict };
+  const module: PlacedModule = {
+    id: rng.newId(),
+    kind: req.kind,
+    cx: req.cx,
+    cz: req.cz,
+    placedAt: now,
+    reqId: req.reqId,
+  };
+  return {
+    kind: 'placed',
+    module,
+    state: {
+      ...state,
+      parts: state.parts - 1,
+      placed: [...state.placed, module],
+      version: state.version + 1,
+      lastSavedAt: now,
+    },
+  };
 }
 
 export type DemolishResult =
@@ -373,7 +416,20 @@ export type DemolishResult =
  * `lastSavedAt = now`. Allowed during a blackout. A rejection leaves `state` untouched.
  */
 export function demolish(state: BaseState, id: string, now: number, opts: BuildOptions): DemolishResult {
-  throw new Error(`TODO ${state.version} ${id} ${now} ${opts.buildEnabled}`);
+  if (!opts.buildEnabled) return { kind: 'rejected', reason: 'invalid' };
+  if (!state.placed.some((m) => m.id === id)) return { kind: 'rejected', reason: 'gone' };
+  const parts = Math.min(PARTS_CAP, state.parts + 1);
+  return {
+    kind: 'demolished',
+    refunded: parts - state.parts === 1 ? 1 : 0,
+    state: {
+      ...state,
+      parts,
+      placed: state.placed.filter((m) => m.id !== id),
+      version: state.version + 1,
+      lastSavedAt: now,
+    },
+  };
 }
 
 /**
@@ -492,6 +548,7 @@ export function toSnapshot(state: BaseState, presence: number, serverNow: number
     serverNow,
     parts: state.parts,
     lastPartSlot: state.lastPartSlot,
+    placed: state.placed,
   };
 }
 

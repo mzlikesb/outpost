@@ -154,6 +154,10 @@ export function applyServerMessage(state: SyncState, msg: ServerMessage, dateNow
       };
     }
     case 'repairRejected':
+    // Building arrives with plan 012-2; until then these are ignored.
+    case 'placed':
+    case 'demolished':
+    case 'buildRejected':
       return state;
   }
 }

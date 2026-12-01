@@ -29,6 +29,7 @@ function state(overrides: Partial<BaseState> = {}): BaseState {
     lastRepair: null,
     parts: 0,
     lastPartSlot: -1,
+    placed: [],
     ...overrides,
   };
 }

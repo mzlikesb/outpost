@@ -10,6 +10,7 @@
  * the deployed parser for them lives in `shared/testdata/v1.ts`.
  */
 
+import { isBuildKind, isPlacedId, isReqId, parsePlacedModule, sanitizePlaced } from './build';
 import type { BuildKind, BuildRejectReason, PlacedModule } from './build';
 import { clampParts } from './parts';
 
@@ -478,8 +479,18 @@ function parseSnapshot(m: Record<string, unknown>): SnapshotMessage | null {
     serverNow,
     parts: partsCount(m.parts) ?? 0,
     lastPartSlot: isSlot(m.lastPartSlot) ? m.lastPartSlot : -1,
+    placed: sanitizePlaced(m.placed),
   };
 }
+
+const BUILD_REJECT_REASONS: readonly BuildRejectReason[] = [
+  'invalid',
+  'occupied',
+  'full',
+  'blackout',
+  'noParts',
+  'gone',
+];
 
 /** A store count cut to 0..`PARTS_CAP` (`clampParts`), or null when it is not an integer. */
 const partsCount = clampParts;
@@ -540,6 +551,36 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     case 'repairRejected':
       if (!isId(m.faultId) || m.reason !== 'noParts') return null;
       return { type: 'repairRejected', faultId: m.faultId, reason: 'noParts' };
+    case 'placed': {
+      const module = parsePlacedModule(m.module);
+      const parts = partsCount(m.parts);
+      if (!isCount(m.version) || !module || parts === null || !isTime(m.serverNow)) return null;
+      return { type: 'placed', version: m.version, module, parts, mine: m.mine === true, serverNow: m.serverNow };
+    }
+    case 'demolished': {
+      const parts = partsCount(m.parts);
+      const { refunded } = m;
+      if (!isCount(m.version) || !isPlacedId(m.id) || parts === null || !isTime(m.serverNow)) return null;
+      if (refunded !== 0 && refunded !== 1) return null;
+      return {
+        type: 'demolished',
+        version: m.version,
+        id: m.id,
+        parts,
+        refunded,
+        mine: m.mine === true,
+        serverNow: m.serverNow,
+      };
+    }
+    case 'buildRejected': {
+      const reqId = m.reqId ?? null;
+      const id = m.id ?? null;
+      if (reqId !== null && !isReqId(reqId)) return null;
+      if (id !== null && !isPlacedId(id)) return null;
+      if (reqId === null && id === null) return null;
+      if (!BUILD_REJECT_REASONS.includes(m.reason as BuildRejectReason)) return null;
+      return { type: 'buildRejected', reqId, id, reason: m.reason as BuildRejectReason };
+    }
     case 'activity': {
       const holds = parseHolds(m.holds);
       return holds ? { type: 'activity', holds } : null;
@@ -580,8 +621,10 @@ export const UPDATE_REQUIRED_REASON = 'update required';
 /**
  * Parses a message from a client. Returns null when the frame is binary, larger than
  * `MAX_CLIENT_MESSAGE_BYTES` (UTF-8 bytes), invalid JSON, an unknown `type`, a `repair`/`hold`/
- * `release` whose `faultId` is not a non-empty string, or a `collect` whose `slot` is not a
- * non-negative integer. Unknown extra fields are dropped.
+ * `release` whose `faultId` is not a non-empty string, a `collect` whose `slot` is not a
+ * non-negative integer, a `place` whose `cx`/`cz` are not integers, `kind` is not a `BuildKind` or
+ * `reqId` is not an `isReqId`, or a `demolish` whose `id` is not an `isPlacedId`. Whether a cell is
+ * buildable is the server's call (`placeVerdict`). Unknown extra fields are dropped.
  */
 export function parseClientMessage(raw: string | ArrayBuffer): ClientMessage | null {
   if (typeof raw !== 'string') return null;
@@ -589,7 +632,13 @@ export function parseClientMessage(raw: string | ArrayBuffer): ClientMessage | n
   const m = parseJson(raw);
   if (!isRecord(m)) return null;
   if (m.type === 'collect') return isCount(m.slot) ? { type: 'collect', slot: m.slot } : null;
-  if (!isId(m.faultId)) return null;
+  if (m.type === 'place') {
+    const { cx, cz, kind, reqId } = m;
+    if (!Number.isInteger(cx) || !Number.isInteger(cz) || !isBuildKind(kind) || !isReqId(reqId)) return null;
+    return { type: 'place', cx: cx as number, cz: cz as number, kind, reqId };
+  }
+  if (m.type === 'demolish') return isPlacedId(m.id) ? { type: 'demolish', id: m.id } : null;
   if (m.type !== 'repair' && m.type !== 'hold' && m.type !== 'release') return null;
+  if (!isId(m.faultId)) return null;
   return { type: m.type, faultId: m.faultId };
 }
