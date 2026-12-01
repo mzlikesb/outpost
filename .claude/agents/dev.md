@@ -2,6 +2,7 @@
 name: dev
 description: 개발 담당. tasks.md의 작업 단위를 구현하고 연결된 테스트를 통과시킨다. 병렬 실행 시 worktree 격리.
 model: sonnet
+tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
 # 개발
