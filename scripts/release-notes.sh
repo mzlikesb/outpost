@@ -2,7 +2,8 @@
 # Drafts the body of a dev → main release PR (plan 010 E) on stdout: the PRs in the release
 # (from the "(#N)" of each squash commit on dev's first-parent line), their grade (size:*
 # label), the issues their "- 관련 이슈:" lines close (Closes/Fixes/Resolves #N, gathered as
-# "Closes #a, Closes #b" so the merge into main closes them), whether each touched a protected path (.github/CODEOWNERS at the release head), the
+# "Closes #a, Closes #b" so the merge into main closes them), whether each touched a harness path (.github/harness-paths at the release head, or
+# .github/CODEOWNERS when the head predates that file), the
 # template lines pr-check reads, and where to look (release PR Preview, staging).
 # Read-only: git and `gh pr view`. Run it in a checkout that has fetched origin.
 # Usage: release-notes.sh --milestone <name> [--base <ref>] [--head <ref>]
@@ -42,14 +43,17 @@ if [ -z "$commits" ]; then
   exit 1
 fi
 
-# Protected paths, from the CODEOWNERS the release itself carries.
+# Harness paths, from the list the release itself carries. A head from before
+# .github/harness-paths existed falls back to its CODEOWNERS (the same list back then).
+list=.github/harness-paths
+git cat-file -e "$head_sha:$list" 2>/dev/null || list=.github/CODEOWNERS
 patterns=()
 while read -r p _; do
   case "$p" in '' | '#'*) continue ;; esac
   patterns+=("$p")
-done < <(git show "$head_sha:.github/CODEOWNERS" 2>/dev/null || true)
+done < <(git show "$head_sha:$list" 2>/dev/null || true)
 
-# glob_re <codeowners glob>: an anchored regex where "*" and "?" stay inside one folder and
+# glob_re <glob>: an anchored regex where "*" and "?" stay inside one folder and
 # only "**" crosses "/".
 glob_re() {
   local g=$1 out="" c i=0
@@ -66,7 +70,7 @@ glob_re() {
   done
   printf '^%s$' "$out"
 }
-# protected <path>: CODEOWNERS forms used here — /dir/, /glob (from the root), **/name, name.
+# protected <path>: CODEOWNERS pattern forms used here — /dir/, /glob (from the root), **/name, name.
 protected() {
   local f=$1 p re
   for p in ${patterns[@]+"${patterns[@]}"}; do

@@ -1,0 +1,22 @@
+# Harness paths: changes here are listed under "하네스 파일 변경" in the release PR body
+# (scripts/release-notes.sh reads this file at the release head), and the user checks them
+# when approving the release. CODEOWNERS pattern syntax, no owners. Same list as AGENTS.md
+# "하네스 경로"; scripts/codeowners.test.sh compares them.
+/.github/
+/scripts/
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+/.claude/
+/docs/templates/
+/wrangler.*
+/package.json
+/package-lock.json
+/.nvmrc
+/tsconfig*.json
+/vite.config.*
+/vitest.config.*
+/vitest.workspace.*
+**/.oxlintrc*
+**/.prettierrc*
+**/.prettierignore
