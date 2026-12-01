@@ -10,6 +10,7 @@
  * the deployed parser for them lives in `shared/testdata/v1.ts`.
  */
 
+import type { BuildKind, BuildRejectReason, PlacedModule } from './build';
 import { clampParts } from './parts';
 
 /**
@@ -23,7 +24,10 @@ export const PROTOCOL_PARAM = 'protocol';
 /** Largest client message the server accepts, in UTF-8 bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 256;
 
-/** `hold`, `repair` and `collect` allowed per socket per second; the rest are ignored. `release` is never limited. */
+/**
+ * `hold`, `repair`, `collect`, `place` and `demolish` allowed per socket per second, one shared
+ * budget; the rest are ignored. `release` is never limited.
+ */
 export const MAX_CLIENT_MESSAGES_PER_SECOND = 5;
 
 /**
@@ -121,6 +125,11 @@ export interface SnapshotMessage {
   parts: number;
   /** Slot of the last piece collected (`shared/parts.ts` `partSlot`); -1 for none or when missing. */
   lastPartSlot: number;
+  /**
+   * Modules players built, in build order (plan 012 B.6). Read by the storage rule
+   * (`shared/build.ts` `sanitizePlaced`); missing or not a list (a server from before 012) is [].
+   */
+  placed: PlacedModule[];
 }
 
 /** What a `fault` carries when that fault started a blackout (plan 006 A.4, B.11). */
@@ -201,6 +210,45 @@ export interface RepairRejectedMessage {
   reason: 'noParts';
 }
 
+/** Someone built a module (plan 012 B.4). Versioned: `version` rose with it. */
+export interface PlacedMessage {
+  type: 'placed';
+  version: number;
+  module: PlacedModule;
+  /** Parts in the store after the build. */
+  parts: number;
+  /** True only on the socket whose `place` built it. A missing `mine` parses as false. */
+  mine: boolean;
+  serverNow: number;
+}
+
+/** Someone tore a built module down (plan 012 B.5). Versioned. */
+export interface DemolishedMessage {
+  type: 'demolished';
+  version: number;
+  /** The `PlacedModule.id` that is gone. */
+  id: string;
+  /** Parts in the store after the refund. */
+  parts: number;
+  /** Parts actually refunded: 1, or 0 when the store was full. */
+  refunded: 0 | 1;
+  /** True only on the socket whose `demolish` counted. A missing `mine` parses as false. */
+  mine: boolean;
+  serverNow: number;
+}
+
+/**
+ * Sent only to the socket whose `place` or `demolish` was turned away; the base did not change
+ * (plan 012 B.4, B.5, B.9). A `place` is answered with its `reqId` (`id` null), a `demolish` with
+ * its `id` (`reqId` null). A missing one parses as null; at least one is set.
+ */
+export interface BuildRejectedMessage {
+  type: 'buildRejected';
+  reqId: string | null;
+  id: string | null;
+  reason: BuildRejectReason;
+}
+
 /**
  * How many *other* people hold the repair button on each fault right now. The server builds it per
  * socket and leaves out the receiver's own hold, so the client never subtracts anything.
@@ -224,7 +272,10 @@ export type ServerMessage =
   | ActivityMessage
   | PresenceMessage
   | PartsMessage
-  | RepairRejectedMessage;
+  | RepairRejectedMessage
+  | PlacedMessage
+  | DemolishedMessage
+  | BuildRejectedMessage;
 
 /** `GET /api/history`. Pure read. */
 export interface HistoryResponse {
@@ -285,7 +336,23 @@ export interface CollectRequest {
   slot: number;
 }
 
-export type ClientMessage = RepairRequest | HoldRequest | ReleaseRequest | CollectRequest;
+/** Build `kind` on the cell (`cx`, `cz`) (plan 012 B.4). `reqId`: 1-16 of `[A-Za-z0-9]`, made by the client. */
+export interface PlaceRequest {
+  type: 'place';
+  cx: number;
+  cz: number;
+  kind: BuildKind;
+  reqId: string;
+}
+
+/** Tear down the built module `id` (plan 012 B.5). */
+export interface DemolishRequest {
+  type: 'demolish';
+  id: string;
+}
+
+export type ClientMessage =
+  RepairRequest | HoldRequest | ReleaseRequest | CollectRequest | PlaceRequest | DemolishRequest;
 
 // ---- parsing ----
 
