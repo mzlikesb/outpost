@@ -75,6 +75,10 @@ export function reduceBuild(state: BuildState, event: BuildEvent): BuildState {
       const d = state.drag;
       if (!d) return state;
       const cell = event.cell && isBuildableCell(event.cell) ? event.cell : null;
+      // Same cell, same state: a pointermove inside one cell renders nothing.
+      const same =
+        cell === d.cell || (cell !== null && d.cell !== null && cell.cx === d.cell.cx && cell.cz === d.cell.cz);
+      if (same) return state;
       if (d.mode === 'move') return cell ? { ...state, drag: { ...d, cell } } : state;
       return { ...state, drag: { ...d, cell } };
     }
@@ -92,6 +96,16 @@ export function reduceBuild(state: BuildState, event: BuildEvent): BuildState {
     case 'hintDone':
       return state.hint ? { ...state, hint: false } : state;
   }
+}
+
+/** The tray's small line (C.1): what one build costs, and how many stand base-wide. */
+export function trayMeta(placedCount: number): string {
+  return `부품 1 · ${placedCount}/${MAX_PLACED}`;
+}
+
+/** The cell the finger-to-ghost line of a new drag points at: the ghost's, so the line hides with it. */
+export function dragLineCell(state: BuildState): Cell | null {
+  return state.drag?.mode === 'new' ? state.drag.cell : null;
 }
 
 /** The ghost to draw: the dragged one, else the resting one (hidden while a new drag aims off the table). */

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { MAX_PLACED } from '../../shared/build';
 import {
   cleanupFor,
+  dragLineCell,
+  trayMeta,
   gridShown,
   initialBuild,
   reduceBuild,
@@ -271,5 +273,43 @@ describe('cleanupFor (C.4 정리)', () => {
   });
   it('close wins when both happen at once', () => {
     expect(cleanupFor(calm, { panel: false, canBuild: false, visible: false })).toBe('close');
+  });
+});
+
+describe('QA #172 fixes', () => {
+  const opened = run([{ type: 'toggle' }]);
+
+  it('trayMeta shows the cost of one build (1 part), not the store count (C.1)', () => {
+    expect(trayMeta(0)).toBe(`부품 1 · 0/${MAX_PLACED}`);
+    expect(trayMeta(3)).toBe(`부품 1 · 3/${MAX_PLACED}`);
+  });
+
+  it('dragLineCell: the line follows the ghost, so it hides with it off the table (C.3)', () => {
+    const on = run(
+      [
+        { type: 'dragStart', kind: 'oxygen' },
+        { type: 'aim', cell: A },
+      ],
+      opened,
+    );
+    expect(dragLineCell(on)).toEqual(A);
+    expect(dragLineCell(reduceBuild(on, { type: 'aim', cell: OFF }))).toBeNull();
+    expect(dragLineCell(reduceBuild(on, { type: 'aim', cell: null }))).toBeNull();
+    expect(dragLineCell(opened)).toBeNull();
+  });
+
+  it('aiming at the same cell again keeps the same state (no render per pointermove)', () => {
+    const on = run(
+      [
+        { type: 'dragStart', kind: 'oxygen' },
+        { type: 'aim', cell: A },
+      ],
+      opened,
+    );
+    expect(reduceBuild(on, { type: 'aim', cell: { ...A } })).toBe(on);
+    const off = reduceBuild(on, { type: 'aim', cell: OFF });
+    expect(reduceBuild(off, { type: 'aim', cell: null })).toBe(off);
+    const moving = run([{ type: 'release', outcome: 'drop' }, { type: 'regrab' }], on);
+    expect(reduceBuild(moving, { type: 'aim', cell: { ...A } })).toBe(moving);
   });
 });

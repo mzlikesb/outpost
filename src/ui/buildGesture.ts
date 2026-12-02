@@ -148,3 +148,15 @@ export function regrabPoint(ghostAtStart: Pt, pointerStart: Pt, pointerNow: Pt):
 export function regrabCell(candidate: Cell | null, last: Cell): Cell {
   return candidate !== null && isBuildableCell(candidate) ? candidate : last;
 }
+
+/**
+ * After a mouse drag (new or re-drag) ends, the browser still fires a `click` on the canvas, and R3F
+ * answers it with the hits of the earlier press: a re-drag let go over a module opened its panel and
+ * closed building (QA #172). The click that follows within this window is eaten.
+ */
+export const CLICK_SWALLOW_MS = 400;
+
+/** True when a click at `now` follows a drag that ended at `armedAt` (null: none) closely enough to eat. */
+export function swallowClick(armedAt: number | null, now: number): boolean {
+  return armedAt !== null && now - armedAt <= CLICK_SWALLOW_MS;
+}

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { MAX_PLACED, CELL, freeCells, placeVerdict, snapToCell, type BuildKind } from '../../shared/build';
+import { CELL, freeCells, placeVerdict, snapToCell, type BuildKind } from '../../shared/build';
 import { moduleName } from '../modules';
 import { buildBridge } from '../scene/buildBridge';
 import { selectBlackout, selectCanBuild, selectPlaced, useStore } from '../store';
-import { cleanupFor, trayNotice, verdictText, type BuildWatch } from './build';
+import { cleanupFor, dragLineCell, trayMeta, trayNotice, verdictText, type BuildWatch } from './build';
 import { useBuild } from './buildStore';
 import {
   BAND_HEIGHT_PX,
@@ -18,10 +18,14 @@ import {
   regrabHit,
   regrabPoint,
   releaseOutcome,
+  swallowClick,
   type Pt,
 } from './buildGesture';
 import { useSafeBottom } from './safeArea';
 import './build.css';
+
+/** When the last drag ended (`performance.now()`), for `swallowClick`. */
+let clickArmedAt: number | null = null;
 
 const KINDS: readonly BuildKind[] = ['oxygen', 'comms'];
 const HINT_MS = 2500;
@@ -102,6 +106,18 @@ export function BuildUi() {
     return () => clearTimeout(t);
   }, [hint, dispatch]);
 
+  // The click after a drag ends is not a tap on the scene (QA #172).
+  useEffect(() => {
+    const click = (e: MouseEvent) => {
+      if (!swallowClick(clickArmedAt, performance.now())) return;
+      clickArmedAt = null;
+      e.stopPropagation();
+      e.preventDefault();
+    };
+    window.addEventListener('click', click, true);
+    return () => window.removeEventListener('click', click, true);
+  }, []);
+
   const resting = open && ghost !== null && drag === null;
 
   // Re-drag (C.4): a press near the resting ghost moves it; the camera and the scene never see it.
@@ -128,6 +144,7 @@ export function BuildUi() {
         if (ev.pointerId !== id) return;
         ev.stopPropagation();
         end();
+        clickArmedAt = performance.now();
         useBuild.getState().dispatch({ type: 'release', outcome: 'drop' });
       };
       const end = () => {
@@ -199,13 +216,15 @@ export function BuildUi() {
       }
       const cell = pickCell(aimPoint(finger, type));
       store.dispatch({ type: 'aim', cell });
-      showDrag(finger, cell);
+      // The reducer's cell, not the raw pick: off the table the line hides with the ghost.
+      showDrag(finger, dragLineCell(useBuild.getState().state));
     };
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== id) return;
       end();
       const store = useBuild.getState();
       if (!started) return store.dispatch({ type: 'shortTap' });
+      clickArmedAt = performance.now();
       const d = store.state.drag;
       if (!d) return;
       const finger = { x: ev.clientX, y: ev.clientY };
@@ -250,7 +269,7 @@ export function BuildUi() {
       )}
       {open && (
         <div className={`build-tray${newDrag ? ' is-dragging' : ''}`}>
-          <span className="build-meta">{`부품 ${parts} · ${placed.length}/${MAX_PLACED}`}</span>
+          <span className="build-meta">{trayMeta(placed.length)}</span>
           {KINDS.map((kind) => (
             <button
               key={kind}

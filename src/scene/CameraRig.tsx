@@ -35,6 +35,8 @@ export function CameraRig() {
   const savedInput = useRef<{ mouse: object; touches: object } | null>(null);
   const selected = useStore((s) => s.selected);
   const buildOpen = useBuild((s) => s.state.open);
+  // No camera while a ghost is dragged: a second finger must not turn it (C.3).
+  const dragging = useBuild((s) => s.state.drag !== null);
   const safe = useSafeBottom();
   const width = useThree((s) => s.size.width);
   const height = useThree((s) => s.size.height);
@@ -154,6 +156,7 @@ export function CameraRig() {
     <CameraControls
       ref={controls}
       makeDefault
+      enabled={!dragging}
       minPolarAngle={lock?.minPolarAngle ?? 0}
       maxPolarAngle={lock?.maxPolarAngle ?? MAX_POLAR}
       minDistance={lock?.minDistance ?? 3}

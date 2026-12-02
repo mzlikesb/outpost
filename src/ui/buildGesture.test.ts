@@ -11,7 +11,9 @@ import {
   GHOST_GRAB_PX,
   HUD_BOTTOM_PX,
   TRAY_RESERVE_PX,
+  CLICK_SWALLOW_MS,
   aimOffset,
+  swallowClick,
   aimPoint,
   buildInsets,
   chipLayout,
@@ -157,5 +159,16 @@ describe('regrab (C.4, R6)', () => {
     expect(regrabCell(null, last)).toBe(last);
     expect(regrabCell({ cx: 0, cz: 0 }, last)).toBe(last);
     expect(regrabCell({ cx: 1, cz: 4 }, last)).toEqual({ cx: 1, cz: 4 });
+  });
+});
+
+describe('swallowClick (QA #172: a mouse drag ending over a module opened its panel)', () => {
+  it('eats the click that follows a drag within the window, inclusive', () => {
+    expect(swallowClick(1000, 1000)).toBe(true);
+    expect(swallowClick(1000, 1000 + CLICK_SWALLOW_MS)).toBe(true);
+  });
+  it('lets a later click through, and nothing is armed without a drag', () => {
+    expect(swallowClick(1000, 1000 + CLICK_SWALLOW_MS + 1)).toBe(false);
+    expect(swallowClick(null, 1000)).toBe(false);
   });
 });
