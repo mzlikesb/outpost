@@ -582,10 +582,10 @@ describe('toSnapshot / toHistory', () => {
     placed: [{ id: 'm1', kind: 'comms', cx: 0, cz: 4, placedAt: T - 9, reqId: 'r1' }],
   });
 
-  it('snapshot carries protocol 3, the state, the five newest blackouts and the server time', () => {
+  it('snapshot carries protocol 4, the state, the five newest blackouts and the server time', () => {
     expect(toSnapshot(s, 3, T + 7)).toEqual({
       type: 'snapshot',
-      protocol: 3,
+      protocol: 4,
       version: 7,
       faults: [fault('oxygen')],
       repairs: 2,

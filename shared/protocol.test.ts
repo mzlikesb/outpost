@@ -16,6 +16,7 @@ import {
   type RepairedMessage,
   type SnapshotMessage,
 } from './protocol';
+import { BUILDABLE_CELLS, BUILDABLE_KINDS, MAX_PLACED } from './build';
 import { PRE009_REPAIRED, PRE009_SNAPSHOT } from './testdata/pre009';
 
 const built = { id: 'm1', kind: 'comms', cx: 0, cz: 4, placedAt: 1500, reqId: 'r1' } as const;
@@ -24,7 +25,7 @@ const gen = { id: 'g1', moduleId: 'generator', createdAt: 900 } as const;
 
 const snapshot: SnapshotMessage = {
   type: 'snapshot',
-  protocol: 3,
+  protocol: 4,
   version: 3,
   faults: [gen, fault],
   repairs: 2,
@@ -45,7 +46,7 @@ const json = (v: unknown) => JSON.stringify(v);
 
 describe('constants', () => {
   it('matches the plan', () => {
-    expect(PROTOCOL_VERSION).toBe(3);
+    expect(PROTOCOL_VERSION).toBe(4);
     expect(MAX_FAULTS).toBe(3);
     expect(MODULE_IDS).toEqual(['generator', 'oxygen', 'greenhouse', 'comms', 'habitat']);
   });
@@ -76,7 +77,8 @@ describe('parseServerMessage: snapshot', () => {
   it('rejects a snapshot of another protocol or with broken fields', () => {
     expect(parseServerMessage(json({ ...snapshot, protocol: 1 }))).toBeNull();
     expect(parseServerMessage(json({ ...snapshot, protocol: 2 }))).toBeNull();
-    expect(parseServerMessage(json({ ...snapshot, protocol: 4 }))).toBeNull();
+    expect(parseServerMessage(json({ ...snapshot, protocol: 3 }))).toBeNull();
+    expect(parseServerMessage(json({ ...snapshot, protocol: 5 }))).toBeNull();
     const { protocol: _p, ...noProtocol } = snapshot;
     expect(parseServerMessage(json(noProtocol))).toBeNull();
     expect(parseServerMessage(json({ ...snapshot, faults: [{ ...fault, moduleId: 'kitchen' }] }))).toBeNull();
@@ -364,12 +366,12 @@ describe('fixed frames from before plan 009 (R3)', () => {
     expect(isIncompatibleSnapshot(rolledBack)).toBe(true);
   });
 
-  it('(R2) the protocol is checked first: a protocol-3 snapshot with the old fields only still parses', () => {
-    const now = { ...oldSnapshot, protocol: 3, parts: 4, lastPartSlot: 179_500_004 };
+  it('(R2) the protocol is checked first: a current-protocol snapshot with the old fields only still parses', () => {
+    const now = { ...oldSnapshot, protocol: PROTOCOL_VERSION, parts: 4, lastPartSlot: 179_500_004 };
     expect(parseServerMessage(json(now))).toEqual({ ...now, placed: [] });
-    expect(parseServerMessage(json({ ...oldSnapshot, protocol: 3 }))).toEqual({
+    expect(parseServerMessage(json({ ...oldSnapshot, protocol: PROTOCOL_VERSION }))).toEqual({
       ...oldSnapshot,
-      protocol: 3,
+      protocol: PROTOCOL_VERSION,
       parts: 0,
       lastPartSlot: -1,
       placed: [],
@@ -394,7 +396,8 @@ describe('fixed frames from before plan 009 (R3)', () => {
 describe('isIncompatibleSnapshot', () => {
   it('is true for a snapshot this build cannot read', () => {
     expect(isIncompatibleSnapshot(json({ ...snapshot, protocol: 2 }))).toBe(true);
-    expect(isIncompatibleSnapshot(json({ ...snapshot, protocol: 4 }))).toBe(true);
+    expect(isIncompatibleSnapshot(json({ ...snapshot, protocol: 3 }))).toBe(true);
+    expect(isIncompatibleSnapshot(json({ ...snapshot, protocol: 5 }))).toBe(true);
     expect(isIncompatibleSnapshot(json({ type: 'snapshot', version: 1, fault: null, repairs: 0 }))).toBe(true);
     expect(isIncompatibleSnapshot(json({ ...snapshot, faults: 'x' }))).toBe(true);
   });
@@ -404,6 +407,75 @@ describe('isIncompatibleSnapshot', () => {
     expect(isIncompatibleSnapshot(json({ type: 'presence', count: 1 }))).toBe(false);
     expect(isIncompatibleSnapshot('pong')).toBe(false);
     expect(isIncompatibleSnapshot('{"type":"unknown"}')).toBe(false);
+  });
+});
+
+describe('protocol 4 both ways (plan 012 B.10): the check takes the protocol as an argument', () => {
+  const v3 = json({ ...snapshot, protocol: 3 });
+  const v4 = json({ ...snapshot, protocol: 4 });
+
+  it('a protocol-3 build reads a protocol-4 snapshot as incompatible (012-2 deployed under an open tab)', () => {
+    expect(parseServerMessage(v4, 3)).toBeNull();
+    expect(isIncompatibleSnapshot(v4, 3)).toBe(true);
+    expect(isIncompatibleSnapshot(v3, 3)).toBe(false);
+  });
+
+  it('a protocol-4 build reads a protocol-3 snapshot as incompatible (012-2 rolled back)', () => {
+    expect(parseServerMessage(v3, 4)).toBeNull();
+    expect(isIncompatibleSnapshot(v3, 4)).toBe(true);
+    expect(isIncompatibleSnapshot(v4, 4)).toBe(false);
+  });
+
+  it('defaults to this build: PROTOCOL_VERSION', () => {
+    expect(isIncompatibleSnapshot(v3)).toBe(isIncompatibleSnapshot(v3, PROTOCOL_VERSION));
+    expect(isIncompatibleSnapshot(v4)).toBe(isIncompatibleSnapshot(v4, PROTOCOL_VERSION));
+    expect(parseServerMessage(v4)).toEqual(parseServerMessage(v4, PROTOCOL_VERSION));
+  });
+
+  it('the parsed snapshot carries the protocol it was checked against', () => {
+    expect((parseServerMessage(v3, 3) as SnapshotMessage).protocol).toBe(3);
+  });
+
+  it('non-snapshot messages parse whatever the protocol argument', () => {
+    const presence = json({ type: 'presence', count: 2 });
+    expect(parseServerMessage(presence, 3)).toEqual(parseServerMessage(presence, 4));
+  });
+});
+
+describe('the build rules a client reads placed modules with (012-1 QA suggestion 3)', () => {
+  // The client drops a `placed` entry whose cell is not in its own `BUILDABLE_CELLS` (`sanitizePlaced`,
+  // `parsePlacedModule`). A build with another table would quietly see another base (principle 1), so
+  // the rules travel with the protocol: change any of these and this test asks for a new
+  // `PROTOCOL_VERSION` (older tabs then show the update banner instead).
+  it('are pinned to this protocol version', () => {
+    expect({
+      protocol: PROTOCOL_VERSION,
+      cells: BUILDABLE_CELLS,
+      max: MAX_PLACED,
+      kinds: BUILDABLE_KINDS,
+    }).toEqual({
+      protocol: 4,
+      cells: [
+        { cx: -4, cz: 0 },
+        { cx: -4, cz: 1 },
+        { cx: -4, cz: 2 },
+        { cx: -3, cz: 3 },
+        { cx: -2, cz: 4 },
+        { cx: -1, cz: -4 },
+        { cx: -1, cz: 4 },
+        { cx: 0, cz: -4 },
+        { cx: 0, cz: 4 },
+        { cx: 1, cz: -4 },
+        { cx: 1, cz: 4 },
+        { cx: 2, cz: -4 },
+        { cx: 2, cz: 4 },
+        { cx: 3, cz: -3 },
+        { cx: 3, cz: 3 },
+        { cx: 4, cz: 2 },
+      ],
+      max: 9,
+      kinds: ['oxygen', 'comms'],
+    });
   });
 });
 

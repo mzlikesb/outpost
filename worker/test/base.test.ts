@@ -6,6 +6,7 @@ import {
   GENERATOR,
   UPDATE_REQUIRED_CODE,
   UPDATE_REQUIRED_REASON,
+  isIncompatibleSnapshot,
   parseServerMessage,
   type ActivityMessage,
   type BuildRejectedMessage,
@@ -32,7 +33,7 @@ const QUIET_MS = 200;
 
 const open = new Set<Client | RawClient>();
 
-/** A test client of this build (`/ws?protocol=3`) that keeps every server message it receives. */
+/** A test client of this build (`/ws?protocol=4`) that keeps every server message it receives. */
 class Client {
   readonly messages: ServerMessage[] = [];
   /** Frames this build's parser rejected. A correct server sends none. */
@@ -56,7 +57,7 @@ class Client {
     });
   }
 
-  static async connect(path = '/ws?protocol=3'): Promise<Client> {
+  static async connect(path = '/ws?protocol=4'): Promise<Client> {
     const client = new Client(await upgrade(path));
     open.add(client);
     return client;
@@ -268,13 +269,13 @@ afterEach(async () => {
   await reset();
 });
 
-describe('connecting (protocol 3)', () => {
-  it('sends a protocol-3 snapshot first, with the server time', async () => {
+describe('connecting (protocol 4)', () => {
+  it('sends a protocol-4 snapshot first, with the server time', async () => {
     const before = Date.now();
     const a = await Client.connect();
     const snap = await a.waitFor(isSnapshot);
     expect(a.messages[0]).toBe(snap);
-    expect(snap.protocol).toBe(3);
+    expect(snap.protocol).toBe(4);
     expect(snap.presence).toBe(1);
     expect(snap.repairs).toBe(0);
     expect(snap.instanceId).toMatch(/^[0-9a-f-]{36}$/);
@@ -816,13 +817,29 @@ describe('tabs of other builds (plan 009 A.10, R2)', () => {
     expect((await fetchBase()).presence).toBe(1);
   });
 
-  it('a protocol-2 tab gets a protocol-3 snapshot, which its parser reads as incompatible (banner)', async () => {
+  it('a protocol-2 tab gets a protocol-4 snapshot, which its parser reads as incompatible (banner)', async () => {
     const old = await RawClient.connect('/ws?protocol=2');
     await old.waitFor(() => old.frames.length > 0);
     const first = JSON.parse(old.frames[0]!) as Record<string, unknown>;
-    expect(first).toMatchObject({ type: 'snapshot', protocol: 3 });
+    expect(first).toMatchObject({ type: 'snapshot', protocol: 4 });
     // The 009-1 parser accepts only `protocol: 2` (`shared/protocol.ts` at e438b2a).
     expect(first.protocol).not.toBe(2);
+  });
+
+  it('(012 B.10) a protocol-3 tab stays open and gets a protocol-4 snapshot its parser reads as incompatible', async () => {
+    const a = await fresh();
+    const mark = a.messages.length;
+    const old = await RawClient.connect('/ws?protocol=3');
+    await old.waitFor(() => old.frames.length > 0);
+    const first = old.frames[0]!;
+    expect(JSON.parse(first)).toMatchObject({ type: 'snapshot', protocol: 4 });
+    // A protocol-3 build (012-1) checks the snapshot against 3: banner, repairs and building locked.
+    expect(isIncompatibleSnapshot(first, 3)).toBe(true);
+    expect(isIncompatibleSnapshot(first)).toBe(false);
+    await quiet();
+    expect(old.closed).toBeNull();
+    // It is a tab like any other: counted in presence.
+    expect(a.messages.slice(mark).some((m) => m.type === 'presence' && m.count === 2)).toBe(true);
   });
 });
 
@@ -1002,7 +1019,7 @@ describe('the parts store (plan 009 A)', () => {
 describe('REST: pure reads', () => {
   it('GET /api/base works before anyone connected and creates nothing', async () => {
     const snap = await fetchBase();
-    expect(snap.protocol).toBe(3);
+    expect(snap.protocol).toBe(4);
     expect(snap.presence).toBe(0);
     expect(snap.faults).toEqual([]);
     expect(await getAlarm()).toBeNull();

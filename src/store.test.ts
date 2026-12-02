@@ -13,7 +13,9 @@ import {
   selectActivity,
   selectAnyFault,
   selectBlackout,
+  selectCanBuild,
   selectFaults,
+  selectPlaced,
   selectModuleFault,
   selectModuleStatus,
   selectOthersHolding,
@@ -36,7 +38,7 @@ const gen = { id: 'g1', moduleId: 'generator', createdAt: T - 8000 } as const;
 function snapshot(overrides: Partial<SnapshotMessage> = {}): SnapshotMessage {
   return {
     type: 'snapshot',
-    protocol: 3,
+    protocol: 4,
     version: 5,
     faults: [oxy],
     repairs: 2,
@@ -634,5 +636,55 @@ describe('pieceTaken (009-2 playtest 3)', () => {
     s().dispatchPickup({ type: 'tick', now: 10 + PICKUP_TIMEOUT_MS });
     expect(s().pickup).toEqual(idlePickup);
     expect(s().feedback.toast).toBeNull();
+  });
+});
+
+describe('placed modules in the store (plan 012-2)', () => {
+  const a = { id: 'a', kind: 'comms', cx: 0, cz: 4, placedAt: T - 1000, reqId: 'ra' } as const;
+  const b = { id: 'b', kind: 'oxygen', cx: -4, cz: 0, placedAt: T - 900, reqId: 'rb' } as const;
+
+  it('selectPlaced is one stable empty list before any snapshot', () => {
+    useStore.setState({ sync: initialSync });
+    const empty = selectPlaced(useStore.getState());
+    expect(empty).toEqual([]);
+    expect(selectPlaced(useStore.getState())).toBe(empty);
+  });
+
+  it('follows snapshot, placed and demolished, and stays the same array between unrelated messages', () => {
+    const st = s;
+    st().receive(snapshot({ placed: [a] }), 0, T);
+    expect(selectPlaced(st())).toEqual([a]);
+    st().receive({ type: 'placed', version: 6, module: b, parts: 1, mine: false, serverNow: T }, 10, T);
+    expect(selectPlaced(st())).toEqual([a, b]);
+    expect(st().sync.base?.parts).toBe(1);
+    const list = selectPlaced(st());
+    st().receive({ type: 'presence', count: 4 }, 20, T);
+    expect(selectPlaced(st())).toBe(list);
+    st().receive({ type: 'demolished', version: 7, id: 'a', parts: 2, refunded: 1, mine: false, serverNow: T }, 30, T);
+    expect(selectPlaced(st())).toEqual([b]);
+    st().receive({ type: 'buildRejected', reqId: 'r1', id: null, reason: 'invalid' }, 40, T);
+    expect(selectPlaced(st())).toEqual([b]);
+    // Mirroring never sends anything.
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the last compatible list once the protocol is incompatible (the screen stays put)', () => {
+    const st = s;
+    st().receive(snapshot({ placed: [a] }), 0, T);
+    st().markIncompatible();
+    expect(selectPlaced(st())).toEqual([a]);
+  });
+
+  it('selectCanBuild follows the connection, the WS snapshot and the protocol', () => {
+    const st = s;
+    useStore.setState({ sync: initialSync, connection: 'open' });
+    expect(selectCanBuild(st())).toBe(false);
+    st().receive(snapshot(), 0, T);
+    expect(selectCanBuild(st())).toBe(true);
+    st().setConnection('reconnecting');
+    expect(selectCanBuild(st())).toBe(false);
+    st().setConnection('open');
+    st().markIncompatible();
+    expect(selectCanBuild(st())).toBe(false);
   });
 });
