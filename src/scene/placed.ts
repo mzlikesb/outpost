@@ -28,8 +28,9 @@ export function placedTransform(m: PlacedModule): PlacedTransform {
 }
 
 /** The plinth instances in list order: a unit hex scaled up, its top at the model's feet. */
+/** One plinth per placed module, at most `PLINTH_CAPACITY` (a `placed` message is appended without a cap check). */
 export function plinthInstances(list: readonly PlacedModule[]): InstanceTransform[] {
-  return list.map((m) => {
+  return list.slice(0, PLINTH_CAPACITY).map((m) => {
     const c = cellCenter(m);
     return {
       x: c.x + 0,

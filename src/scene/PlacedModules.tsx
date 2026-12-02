@@ -100,8 +100,10 @@ function Plinths({ list }: { list: readonly PlacedModule[] }) {
   useLayoutEffect(() => {
     const m = mesh.current;
     if (!m) return;
-    fillInstances(m, plinthInstances(list));
-    m.count = list.length;
+    const items = plinthInstances(list);
+    // The count first: `fillInstances` computes the bounds from the active instances.
+    m.count = items.length;
+    fillInstances(m, items);
   }, [list]);
   return (
     <instancedMesh

@@ -99,6 +99,13 @@ describe('plinthInstances: the hex plinths, one InstancedMesh (plan 012 D.4, E)'
     expect(PLINTH_CAPACITY).toBe(MAX_PLACED);
   });
 
+  it('never fills more plinths than it holds (a placed message is appended without a cap check)', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => mod(`m${i}`, 0, 4, 'oxygen'));
+    expect(plinthInstances(many(PLINTH_CAPACITY - 1))).toHaveLength(PLINTH_CAPACITY - 1);
+    expect(plinthInstances(many(PLINTH_CAPACITY))).toHaveLength(PLINTH_CAPACITY);
+    expect(plinthInstances(many(PLINTH_CAPACITY + 1))).toHaveLength(PLINTH_CAPACITY);
+  });
+
   it('is wider than either model and stays inside its own footprint (two plinths never touch)', () => {
     for (const kind of BUILDABLE_KINDS) {
       const b = MODEL_BOUNDS[kind];
