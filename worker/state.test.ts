@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { GENERATOR, HISTORY_BLACKOUTS, MAX_FAULTS, MODULE_IDS, type Fault, type ModuleId } from '../shared/protocol';
 import { PARTS_CAP, PART_SLOT_MS, clampParts, partSlot } from '../shared/parts';
+import { BUILDABLE_CELLS, MAX_PLACED, conflicts, type Cell, type PlacedModule } from '../shared/build';
 import { PRE009_STORED } from '../shared/testdata/pre009';
+import { PRE012_STORED } from '../shared/testdata/pre012';
 import {
   FIRST_FAULT_WAIT_MS,
   MIN_UNATTENDED_MS,
@@ -11,6 +13,7 @@ import {
   arrive,
   collect,
   countPresence,
+  demolish,
   decideAlarm,
   decideOnAlarm,
   initialState,
@@ -18,12 +21,14 @@ import {
   leave,
   migrateLegacy,
   nextFaultDelayMs,
+  place,
   plannedAlarmAt,
   repair,
   slotOpen,
   toHistory,
   toSnapshot,
   withPartDefaults,
+  withPlacedDefaults,
   type BaseState,
   type Rng,
 } from './state';
@@ -58,6 +63,7 @@ function state(overrides: Partial<BaseState> = {}): BaseState {
     lastRepair: null,
     parts: 0,
     lastPartSlot: -1,
+    placed: [],
     ...overrides,
   };
 }
@@ -119,6 +125,7 @@ describe('initialState', () => {
       lastRepair: null,
       parts: 0,
       lastPartSlot: -1,
+      placed: [],
     });
     expectNextFaultWithinRange(s, T);
   });
@@ -152,6 +159,7 @@ describe('migrateLegacy', () => {
       lastRepair: null,
       parts: 0,
       lastPartSlot: -1,
+      placed: [],
     });
     expectNextFaultWithinRange(s, T);
   });
@@ -571,6 +579,7 @@ describe('toSnapshot / toHistory', () => {
     lastRepair: { moduleId: 'comms', at: T - 50 },
     parts: 3,
     lastPartSlot: 179_999_999,
+    placed: [{ id: 'm1', kind: 'comms', cx: 0, cz: 4, placedAt: T - 9, reqId: 'r1' }],
   });
 
   it('snapshot carries protocol 3, the state, the five newest blackouts and the server time', () => {
@@ -590,6 +599,7 @@ describe('toSnapshot / toHistory', () => {
       serverNow: T + 7,
       parts: 3,
       lastPartSlot: 179_999_999,
+      placed: [{ id: 'm1', kind: 'comms', cx: 0, cz: 4, placedAt: T - 9, reqId: 'r1' }],
     });
   });
 
@@ -800,5 +810,314 @@ describe('withPartDefaults (plan 009 A.1, R3)', () => {
     const reloaded = withPartDefaults(structuredClone(first), late);
     expect(reloaded.lastPartSlot).toBe(S + 1);
     expect(collect(reloaded, S + 1, late)).toBeNull();
+  });
+});
+
+// ---- plan 012: built modules ----
+
+const BUILD_ON = { buildEnabled: true } as const;
+const BUILD_OFF = { buildEnabled: false } as const;
+const CELL_A: Cell = { cx: 0, cz: 4 };
+/** Side neighbour of `CELL_A`: overlaps it. */
+const CELL_SIDE: Cell = { cx: 1, cz: 4 };
+/** Diagonal-free of `CELL_A`. */
+const CELL_B: Cell = { cx: 2, cz: 4 };
+
+function built(cell: Cell, id: string, overrides: Partial<PlacedModule> = {}): PlacedModule {
+  return { id, kind: 'oxygen', cx: cell.cx, cz: cell.cz, placedAt: T - 60_000, reqId: `q${id}`, ...overrides };
+}
+
+/** The first `n` cells of a greedy non-overlapping packing of the table (11 exist). */
+function packing(n: number): Cell[] {
+  const out: Cell[] = [];
+  for (const c of BUILDABLE_CELLS) if (!out.some((p) => conflicts(p, c))) out.push(c);
+  expect(out.length).toBeGreaterThanOrEqual(n);
+  return out.slice(0, n);
+}
+
+const req = (cell: Cell, reqId = 'r1', kind: 'oxygen' | 'comms' = 'comms') => ({ ...cell, kind, reqId });
+
+describe('place (plan 012 B.4)', () => {
+  it('builds: one part off and the module on, in one new state; version + 1; the input untouched', () => {
+    const s = state({ parts: 3 });
+    const copy = structuredClone(s);
+    const r = place(s, req(CELL_A), T, rng(), BUILD_ON);
+    expect(r.kind).toBe('placed');
+    if (r.kind !== 'placed') return;
+    expect(r.module).toEqual({ id: 'id-1', kind: 'comms', cx: 0, cz: 4, placedAt: T, reqId: 'r1' });
+    expect(r.state).toEqual({ ...s, parts: 2, placed: [r.module], version: s.version + 1, lastSavedAt: T });
+    expect(s).toEqual(copy);
+  });
+
+  it('appends in build order and leaves faults, repairs and the fault timer alone', () => {
+    const s = state({ parts: 5, faults: [fault('oxygen')], placed: [built(CELL_B, 'm0')] });
+    const r = place(s, req(CELL_A), T, rng(), BUILD_ON);
+    if (r.kind !== 'placed') throw new Error(r.kind);
+    expect(r.state.placed.map((m) => m.id)).toEqual(['m0', 'id-1']);
+    expect(r.state.faults).toEqual(s.faults);
+    expect(r.state.repairs).toBe(s.repairs);
+    expect(r.state.nextFaultAt).toBe(s.nextFaultAt);
+  });
+
+  it('the same reqId twice builds once: the second is a duplicate, nothing changes and nothing is said', () => {
+    const first = place(state({ parts: 3 }), req(CELL_A, 'same'), T, rng(), BUILD_ON);
+    if (first.kind !== 'placed') throw new Error(first.kind);
+    // Same reqId again, even on another free cell with parts left.
+    expect(place(first.state, req(CELL_B, 'same'), T + 5, rng(), BUILD_ON)).toEqual({ kind: 'duplicate' });
+    expect(place(first.state, req(CELL_A, 'same'), T + 5, rng(), BUILD_ON)).toEqual({ kind: 'duplicate' });
+  });
+
+  it('a reqId used by a module since demolished builds again (the entry left with the module)', () => {
+    const first = place(state({ parts: 3 }), req(CELL_A, 'again'), T, rng(), BUILD_ON);
+    if (first.kind !== 'placed') throw new Error(first.kind);
+    const gone = demolish(first.state, first.module.id, T + 1, BUILD_ON);
+    if (gone.kind !== 'demolished') throw new Error(gone.kind);
+    expect(place(gone.state, req(CELL_A, 'again'), T + 2, rng(), BUILD_ON).kind).toBe('placed');
+  });
+
+  it('two requests on the same cell: the first builds, the second is occupied (handled one at a time)', () => {
+    const s = state({ parts: 5 });
+    const a = place(s, req(CELL_A, 'a'), T, rng(), BUILD_ON);
+    if (a.kind !== 'placed') throw new Error(a.kind);
+    expect(place(a.state, req(CELL_A, 'b'), T, rng(), BUILD_ON)).toEqual({ kind: 'rejected', reason: 'occupied' });
+    expect(place(a.state, req(CELL_SIDE, 'c'), T, rng(), BUILD_ON)).toEqual({ kind: 'rejected', reason: 'occupied' });
+    expect(place(a.state, req(CELL_B, 'd'), T, rng(), BUILD_ON).kind).toBe('placed');
+  });
+
+  it('one part, two builds: the first builds, the second is noParts', () => {
+    const a = place(state({ parts: 1 }), req(CELL_A, 'a'), T, rng(), BUILD_ON);
+    if (a.kind !== 'placed') throw new Error(a.kind);
+    expect(a.state.parts).toBe(0);
+    expect(place(a.state, req(CELL_B, 'b'), T, rng(), BUILD_ON)).toEqual({ kind: 'rejected', reason: 'noParts' });
+  });
+
+  it('the last part: a build first leaves the repair noParts; a repair first leaves the build noParts', () => {
+    const s = state({ parts: 1, faults: [fault('oxygen')] });
+    const built1 = place(s, req(CELL_A), T, rng(), BUILD_ON);
+    if (built1.kind !== 'placed') throw new Error(built1.kind);
+    expect(repair(built1.state, 'f-oxygen', T, rng(), ON)).toBe('noParts');
+    const fixed = repair(s, 'f-oxygen', T, rng(), ON);
+    if (!fixed || fixed === 'noParts') throw new Error('repair');
+    expect(place(fixed.state, req(CELL_A), T, rng(), BUILD_ON)).toEqual({ kind: 'rejected', reason: 'noParts' });
+  });
+
+  it('parts 0 → noParts; parts 1 → builds and leaves 0 (boundary)', () => {
+    expect(place(state({ parts: 0 }), req(CELL_A), T, rng(), BUILD_ON)).toEqual({
+      kind: 'rejected',
+      reason: 'noParts',
+    });
+    const r = place(state({ parts: 1 }), req(CELL_A), T, rng(), BUILD_ON);
+    expect(r.kind === 'placed' && r.state.parts).toBe(0);
+  });
+
+  it('cap: 8 standing → builds the 9th; 9 standing → full (boundary)', () => {
+    const cells = packing(MAX_PLACED + 1);
+    const eight = cells.slice(0, MAX_PLACED - 1).map((c, i) => built(c, `m${i}`));
+    const nine = cells.slice(0, MAX_PLACED).map((c, i) => built(c, `m${i}`));
+    const target = cells[MAX_PLACED]!;
+    const r = place(state({ parts: 5, placed: eight }), req(target), T, rng(), BUILD_ON);
+    expect(r.kind).toBe('placed');
+    if (r.kind === 'placed') expect(r.state.placed).toHaveLength(MAX_PLACED);
+    expect(place(state({ parts: 5, placed: nine }), req(target), T, rng(), BUILD_ON)).toEqual({
+      kind: 'rejected',
+      reason: 'full',
+    });
+  });
+
+  it('blackout: turned away (decision 4)', () => {
+    expect(place(dark({ parts: 5 }), req(CELL_A), T, rng(), BUILD_ON)).toEqual({
+      kind: 'rejected',
+      reason: 'blackout',
+    });
+  });
+
+  it('a cell off the table or a non-integer cell is invalid', () => {
+    expect(place(state({ parts: 5 }), req({ cx: 0, cz: 0 }), T, rng(), BUILD_ON)).toEqual({
+      kind: 'rejected',
+      reason: 'invalid',
+    });
+    expect(place(state({ parts: 5 }), req({ cx: 0.5, cz: 4 }), T, rng(), BUILD_ON)).toEqual({
+      kind: 'rejected',
+      reason: 'invalid',
+    });
+  });
+
+  it('every rejection leaves the state as it was (same object, not a copy)', () => {
+    const cases: [BaseState, Cell][] = [
+      [state({ parts: 0 }), CELL_A],
+      [state({ parts: 5, placed: [built(CELL_A, 'm0')] }), CELL_SIDE],
+      [dark({ parts: 5 }), CELL_A],
+      [state({ parts: 5 }), { cx: 0, cz: 0 }],
+      [
+        state({ parts: 5, placed: packing(MAX_PLACED).map((c, i) => built(c, `m${i}`)) }),
+        packing(MAX_PLACED + 1)[MAX_PLACED]!,
+      ],
+    ];
+    for (const [s, cell] of cases) {
+      const copy = structuredClone(s);
+      const r = place(s, req(cell), T, rng(), BUILD_ON);
+      expect(r.kind).toBe('rejected');
+      expect(s).toEqual(copy);
+    }
+  });
+
+  it('BUILD_ENABLED off: invalid before anything else, even on a good cell or a known reqId', () => {
+    const s = state({ parts: 5, placed: [built(CELL_B, 'm0', { reqId: 'known' })] });
+    const copy = structuredClone(s);
+    expect(place(s, req(CELL_A), T, rng(), BUILD_OFF)).toEqual({ kind: 'rejected', reason: 'invalid' });
+    expect(place(s, req(CELL_A, 'known'), T, rng(), BUILD_OFF)).toEqual({ kind: 'rejected', reason: 'invalid' });
+    expect(place(dark({ parts: 0 }), req(CELL_B), T, rng(), BUILD_OFF)).toEqual({
+      kind: 'rejected',
+      reason: 'invalid',
+    });
+    expect(s).toEqual(copy);
+  });
+});
+
+describe('demolish (plan 012 B.5)', () => {
+  const m0 = built(CELL_A, 'm0');
+  const m1 = built(CELL_B, 'm1');
+
+  it('tears down: the module off, one part back, version + 1; the input untouched', () => {
+    const s = state({ parts: 2, placed: [m0, m1] });
+    const copy = structuredClone(s);
+    const r = demolish(s, 'm0', T, BUILD_ON);
+    expect(r).toEqual({
+      kind: 'demolished',
+      refunded: 1,
+      state: { ...s, parts: 3, placed: [m1], version: s.version + 1, lastSavedAt: T },
+    });
+    expect(s).toEqual(copy);
+  });
+
+  it('a full store refunds nothing: refunded 0, parts stay at the cap (boundary 4 → 5, 5 → 5)', () => {
+    const four = demolish(state({ parts: PARTS_CAP - 1, placed: [m0] }), 'm0', T, BUILD_ON);
+    expect(four).toMatchObject({ kind: 'demolished', refunded: 1, state: { parts: PARTS_CAP } });
+    const full = demolish(state({ parts: PARTS_CAP, placed: [m0] }), 'm0', T, BUILD_ON);
+    expect(full).toMatchObject({ kind: 'demolished', refunded: 0, state: { parts: PARTS_CAP, placed: [] } });
+  });
+
+  it('an id that is not there is gone, and nothing changes', () => {
+    const s = state({ parts: 2, placed: [m0] });
+    const copy = structuredClone(s);
+    expect(demolish(s, 'nope', T, BUILD_ON)).toEqual({ kind: 'rejected', reason: 'gone' });
+    expect(s).toEqual(copy);
+  });
+
+  it('twice: the first counts, the second is gone (one refund)', () => {
+    const first = demolish(state({ parts: 2, placed: [m0] }), 'm0', T, BUILD_ON);
+    if (first.kind !== 'demolished') throw new Error(first.kind);
+    expect(demolish(first.state, 'm0', T, BUILD_ON)).toEqual({ kind: 'rejected', reason: 'gone' });
+    expect(first.state.parts).toBe(3);
+  });
+
+  it('base module ids are never in placed, so they are gone', () => {
+    const s = state({ parts: 2, placed: [m0] });
+    for (const id of MODULE_IDS) expect(demolish(s, id, T, BUILD_ON)).toEqual({ kind: 'rejected', reason: 'gone' });
+  });
+
+  it('works during a blackout (decision 4), and the refunded part can repair the generator', () => {
+    const s = dark({ parts: 0, placed: [m0] });
+    const r = demolish(s, 'm0', T, BUILD_ON);
+    if (r.kind !== 'demolished') throw new Error(r.kind);
+    expect(r.state.parts).toBe(1);
+    expect(r.state.blackout).toEqual(s.blackout);
+    const fixed = repair(r.state, `f-${GENERATOR}`, T + 1, rng(), ON);
+    expect(fixed && fixed !== 'noParts' && fixed.blackoutEnd).not.toBeNull();
+  });
+
+  it('BUILD_ENABLED off: invalid, nothing changes, no part comes out (a rollback below 012-3b)', () => {
+    const s = state({ parts: 0, placed: [m0, m1] });
+    const copy = structuredClone(s);
+    expect(demolish(s, 'm0', T, BUILD_OFF)).toEqual({ kind: 'rejected', reason: 'invalid' });
+    expect(demolish(s, 'nope', T, BUILD_OFF)).toEqual({ kind: 'rejected', reason: 'invalid' });
+    expect(s).toEqual(copy);
+  });
+});
+
+describe('other transitions keep placed (plan 012 B.2)', () => {
+  const placed = [built(CELL_A, 'm0'), built(CELL_B, 'm1', { kind: 'comms' })];
+
+  it('injectFault, repair, collect, arrive, leave and the blackout start and end', () => {
+    const s = state({ placed, parts: 3 });
+    expect(injectFault(s, T, rng())!.state.placed).toEqual(placed);
+    const s2 = state({ placed, parts: 3, faults: [fault('oxygen')] });
+    const r = repair(s2, 'f-oxygen', T, rng(), ON);
+    expect(r && r !== 'noParts' && r.state.placed).toEqual(placed);
+    expect(collect(s, SLOT, T)!.placed).toEqual(placed);
+    expect(arrive(s, T + MIN_UNATTENDED_MS * 10, rng()).state.placed).toEqual(placed);
+    expect(leave(s, T).placed).toEqual(placed);
+    const twoFaults = state({ placed, faults: [fault('oxygen'), fault('comms')], nextFaultAt: T });
+    const black = injectFault(twoFaults, T, rng())!;
+    expect(black.blackoutStart).not.toBeNull();
+    expect(black.state.placed).toEqual(placed);
+    const end = repair(dark({ placed, parts: 1 }), `f-${GENERATOR}`, T, rng(), ON);
+    expect(end && end !== 'noParts' && end.state.placed).toEqual(placed);
+  });
+});
+
+describe('withPlacedDefaults (plan 012 B.1)', () => {
+  const old = JSON.parse(PRE012_STORED) as BaseState;
+  const m0 = built(CELL_A, 'm0');
+  const m1 = built(CELL_B, 'm1', { kind: 'comms' });
+
+  it('a base:v2 from before 012 reads with placed [], every old field the same, storage untouched', () => {
+    const copy = structuredClone(old);
+    expect(withPlacedDefaults(old)).toEqual({ ...old, placed: [] });
+    expect(old).toEqual(copy);
+  });
+
+  it('a base from before 009 reads with both defaults (the load order)', () => {
+    const older = JSON.parse(PRE009_STORED) as BaseState;
+    expect(withPlacedDefaults(withPartDefaults(older, T))).toEqual({
+      ...older,
+      parts: 0,
+      lastPartSlot: -1,
+      placed: [],
+    });
+  });
+
+  it('keeps a good list as it is: the same object back', () => {
+    const now = { ...old, placed: [m0, m1] };
+    expect(withPlacedDefaults(now)).toBe(now);
+  });
+
+  it('not an array reads as []', () => {
+    for (const placed of [null, 'x', 5, { 0: m0 }]) {
+      expect(withPlacedDefaults({ ...old, placed } as unknown as BaseState).placed).toEqual([]);
+    }
+  });
+
+  it('drops malformed entries: id, kind, cell, placedAt, reqId (no refund for them)', () => {
+    const bad = [
+      { ...m1, id: '' },
+      { ...m1, id: 'has space' },
+      { ...m1, kind: 'generator' },
+      { ...m1, cx: 0.5 },
+      { ...m1, cx: 0, cz: 0 },
+      { ...m1, placedAt: -1 },
+      { ...m1, placedAt: null },
+      { ...m1, reqId: '' },
+      { ...m1, reqId: 'r'.repeat(17) },
+    ];
+    for (const b of bad) {
+      const read = withPlacedDefaults({ ...old, parts: 2, placed: [m0, b] } as unknown as BaseState);
+      expect(read.placed).toEqual([m0]);
+      expect(read.parts).toBe(2);
+    }
+  });
+
+  it('drops a repeated id and an entry overlapping an earlier one (the earlier stays)', () => {
+    const dupId = { ...m1, id: 'm0' };
+    const overlap = built(CELL_SIDE, 'm2');
+    expect(withPlacedDefaults({ ...old, placed: [m0, dupId, overlap, m1] }).placed).toEqual([m0, m1]);
+  });
+
+  it('keeps at most MAX_PLACED in order: 10 stored → the first 9', () => {
+    const ten = packing(MAX_PLACED + 1).map((c, i) => built(c, `m${i}`));
+    expect(withPlacedDefaults({ ...old, placed: ten }).placed).toEqual(ten.slice(0, MAX_PLACED));
+    const nine = ten.slice(0, MAX_PLACED);
+    const kept = { ...old, placed: nine };
+    expect(withPlacedDefaults(kept)).toBe(kept);
   });
 });

@@ -8,13 +8,17 @@ import {
   parseClientMessage,
   parseServerMessage,
   socketProtocol,
+  type BuildRejectedMessage,
+  type DemolishedMessage,
   type FaultMessage,
   type PartsMessage,
+  type PlacedMessage,
   type RepairedMessage,
   type SnapshotMessage,
 } from './protocol';
 import { PRE009_REPAIRED, PRE009_SNAPSHOT } from './testdata/pre009';
 
+const built = { id: 'm1', kind: 'comms', cx: 0, cz: 4, placedAt: 1500, reqId: 'r1' } as const;
 const fault = { id: 'f1', moduleId: 'oxygen', createdAt: 1000 } as const;
 const gen = { id: 'g1', moduleId: 'generator', createdAt: 900 } as const;
 
@@ -34,6 +38,7 @@ const snapshot: SnapshotMessage = {
   serverNow: 2000,
   parts: 3,
   lastPartSlot: 199,
+  placed: [built],
 };
 
 const json = (v: unknown) => JSON.stringify(v);
@@ -264,6 +269,87 @@ describe('parseServerMessage: the parts store (plan 009)', () => {
   });
 });
 
+describe('base expansion messages (plan 012 B)', () => {
+  it('a snapshot carries placed; missing or not a list reads as [], never a rejection (a 012-0 server)', () => {
+    const { placed: _p, ...old } = snapshot;
+    expect(parseServerMessage(json(old))).toEqual({ ...snapshot, placed: [] });
+    for (const placed of [null, 'x', 5, { 0: built }]) {
+      expect((parseServerMessage(json({ ...snapshot, placed })) as SnapshotMessage).placed).toEqual([]);
+    }
+  });
+
+  it('a snapshot reads placed by the storage rule: bad, repeated or overlapping entries are dropped', () => {
+    const dup = { ...built, cx: 2 };
+    const overlap = { ...built, id: 'm2', cx: 1 };
+    const bad = { ...built, id: 'm3', cx: 2, reqId: '' };
+    const good = { ...built, id: 'm4', cx: 2, kind: 'oxygen' };
+    const msg = parseServerMessage(json({ ...snapshot, placed: [built, dup, overlap, bad, { ...good, extra: 1 }] }));
+    expect((msg as SnapshotMessage).placed).toEqual([built, good]);
+  });
+
+  it('parses placed, reading only the boolean true as mine', () => {
+    const msg: PlacedMessage = { type: 'placed', version: 8, module: built, parts: 2, mine: true, serverNow: 1500 };
+    expect(parseServerMessage(json({ ...msg, extra: 1 }))).toEqual(msg);
+    for (const mine of [undefined, 'true', 1]) {
+      expect((parseServerMessage(json({ ...msg, mine })) as PlacedMessage).mine).toBe(false);
+    }
+    expect((parseServerMessage(json({ ...msg, parts: 9 })) as PlacedMessage).parts).toBe(5);
+    for (const bad of [
+      { version: -1 },
+      { module: { ...built, cx: 0, cz: 0 } },
+      { module: { ...built, kind: 'generator' } },
+      { module: null },
+      { parts: 1.5 },
+      { parts: undefined },
+      { serverNow: '1' },
+    ]) {
+      expect(parseServerMessage(json({ ...msg, ...bad }))).toBeNull();
+    }
+  });
+
+  it('parses demolished; refunded is 0 or 1', () => {
+    const msg: DemolishedMessage = {
+      type: 'demolished',
+      version: 9,
+      id: 'm1',
+      parts: 5,
+      refunded: 0,
+      mine: false,
+      serverNow: 1600,
+    };
+    expect(parseServerMessage(json({ ...msg, extra: 1 }))).toEqual(msg);
+    expect(parseServerMessage(json({ ...msg, refunded: 1, mine: true }))).toEqual({ ...msg, refunded: 1, mine: true });
+    for (const bad of [
+      { id: '' },
+      { id: 'a b' },
+      { refunded: 2 },
+      { refunded: -1 },
+      { parts: 'x' },
+      { serverNow: null },
+    ]) {
+      expect(parseServerMessage(json({ ...msg, ...bad }))).toBeNull();
+    }
+  });
+
+  it('parses buildRejected for a place (reqId) and a demolish (id), every reason', () => {
+    for (const reason of ['invalid', 'occupied', 'full', 'blackout', 'noParts'] as const) {
+      const msg: BuildRejectedMessage = { type: 'buildRejected', reqId: 'r1', id: null, reason };
+      expect(parseServerMessage(json(msg))).toEqual(msg);
+    }
+    const gone: BuildRejectedMessage = { type: 'buildRejected', reqId: null, id: 'm1', reason: 'gone' };
+    expect(parseServerMessage(json(gone))).toEqual(gone);
+    expect(parseServerMessage(json({ type: 'buildRejected', id: 'm1', reason: 'invalid' }))).toEqual({
+      type: 'buildRejected',
+      reqId: null,
+      id: 'm1',
+      reason: 'invalid',
+    });
+    expect(parseServerMessage(json({ type: 'buildRejected', reqId: 'r1', reason: 'other' }))).toBeNull();
+    expect(parseServerMessage(json({ type: 'buildRejected', reason: 'invalid' }))).toBeNull();
+    expect(parseServerMessage(json({ type: 'buildRejected', reqId: '', reason: 'invalid' }))).toBeNull();
+  });
+});
+
 describe('fixed frames from before plan 009 (R3)', () => {
   const oldSnapshot = JSON.parse(PRE009_SNAPSHOT) as Record<string, unknown>;
   const oldRepaired = JSON.parse(PRE009_REPAIRED) as Record<string, unknown>;
@@ -280,12 +366,13 @@ describe('fixed frames from before plan 009 (R3)', () => {
 
   it('(R2) the protocol is checked first: a protocol-3 snapshot with the old fields only still parses', () => {
     const now = { ...oldSnapshot, protocol: 3, parts: 4, lastPartSlot: 179_500_004 };
-    expect(parseServerMessage(json(now))).toEqual(now);
+    expect(parseServerMessage(json(now))).toEqual({ ...now, placed: [] });
     expect(parseServerMessage(json({ ...oldSnapshot, protocol: 3 }))).toEqual({
       ...oldSnapshot,
       protocol: 3,
       parts: 0,
       lastPartSlot: -1,
+      placed: [],
     });
   });
 
@@ -346,6 +433,41 @@ describe('parseClientMessage', () => {
     for (const slot of [undefined, null, -1, 1.5, '3', Infinity]) {
       expect(parseClientMessage(json({ type: 'collect', slot }))).toBeNull();
     }
+  });
+
+  it('parses place: integer cell, a buildable kind, a well-formed reqId (plan 012 B.4, B.7)', () => {
+    const msg = { type: 'place', cx: -4, cz: 1, kind: 'oxygen', reqId: 'aB3dE6gH9jK2' };
+    expect(parseClientMessage(json({ ...msg, extra: 1 }))).toEqual(msg);
+    // A cell off the table still parses; the server's verdict turns it away as invalid.
+    expect(parseClientMessage(json({ ...msg, cx: 50, cz: -50 }))).toEqual({ ...msg, cx: 50, cz: -50 });
+    for (const bad of [
+      { cx: 1.5 },
+      { cz: '1' },
+      { cx: null },
+      { cx: undefined },
+      { kind: 'generator' },
+      { kind: 'habitat' },
+      { kind: undefined },
+      { reqId: '' },
+      { reqId: 'x'.repeat(17) },
+      { reqId: 'a-b' },
+      { reqId: 5 },
+    ]) {
+      expect(parseClientMessage(json({ ...msg, ...bad }))).toBeNull();
+    }
+  });
+
+  it('parses demolish with a well-formed id', () => {
+    const id = '3f2b8c1e-7d4a-4b9e-9c1f-2a6d8e0b5c7f';
+    expect(parseClientMessage(json({ type: 'demolish', id, extra: 1 }))).toEqual({ type: 'demolish', id });
+    for (const bad of ['', 'a b', 'x'.repeat(65), 7, null, undefined]) {
+      expect(parseClientMessage(json({ type: 'demolish', id: bad }))).toBeNull();
+    }
+  });
+
+  it(`ignores a place over ${MAX_CLIENT_MESSAGE_BYTES} bytes`, () => {
+    const msg = { type: 'place', cx: 0, cz: 4, kind: 'comms', reqId: 'r1', pad: 'x'.repeat(MAX_CLIENT_MESSAGE_BYTES) };
+    expect(parseClientMessage(json(msg))).toBeNull();
   });
 
   it(`ignores a collect over ${MAX_CLIENT_MESSAGE_BYTES} bytes`, () => {

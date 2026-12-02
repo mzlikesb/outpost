@@ -49,6 +49,17 @@ describe('admit (plan 006 A.10, neon (b))', () => {
     expect(admit('collect', allow, 1000)).toBe(true);
   });
 
+  it('limits place and demolish too, on the same budget (plan 012 B.7)', () => {
+    const allow = createRateLimiter();
+    for (let t = 0; t < 3; t++) expect(admit('place', allow, t)).toBe(true);
+    expect(admit('demolish', allow, 3)).toBe(true);
+    expect(admit('collect', allow, 4)).toBe(true);
+    expect(admit('place', allow, 5)).toBe(false);
+    expect(admit('demolish', allow, 6)).toBe(false);
+    expect(admit('release', allow, 7)).toBe(true);
+    expect(admit('place', allow, 1000)).toBe(true);
+  });
+
   it('a release does not use up the budget', () => {
     const allow = createRateLimiter();
     for (let t = 0; t < 10; t++) expect(admit('release', allow, t)).toBe(true);

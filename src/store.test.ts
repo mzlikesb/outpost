@@ -50,6 +50,7 @@ function snapshot(overrides: Partial<SnapshotMessage> = {}): SnapshotMessage {
     serverNow: T,
     parts: 2,
     lastPartSlot: -1,
+    placed: [],
     ...overrides,
   };
 }
