@@ -10,6 +10,7 @@ import { OVERVIEW_START } from './layout';
 import { LabelPlanProvider } from './fx/LabelPlanProvider';
 import { Lighting } from './Lighting';
 import { Module } from './Module';
+import { PlacedModules } from './PlacedModules';
 import { PartPiece } from './PartPiece';
 import { PresenceLights } from './PresenceLights';
 import { PERF_ENABLED } from './perf';
@@ -75,6 +76,7 @@ export function BaseCanvas() {
             <Module key={m.id} id={m.id} />
           ))}
         </LabelPlanProvider>
+        <PlacedModules />
         <PresenceLights />
         <PartPiece />
         <CameraRig />

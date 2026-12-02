@@ -5,7 +5,8 @@
  * `docs/plans/006-tasks.md` both build on it. Changing a type here needs the lead and both tracks.
  *
  * Protocol 3 (plan 009-2) adds the parts store; the message shapes are those of protocol 2 plus the
- * parts fields. A socket without `?protocol` (a build from before plan 006) is closed with
+ * parts fields. Protocol 4 (plan 012-2) adds nothing to the shapes; the build and demolish messages
+ * were already there, and a tab must speak 4 to draw what they place. A socket without `?protocol` (a build from before plan 006) is closed with
  * `UPDATE_REQUIRED_CODE`. The `Legacy*` shapes below are what such sockets were sent until then;
  * the deployed parser for them lives in `shared/testdata/v1.ts`.
  */
@@ -15,11 +16,11 @@ import type { BuildKind, BuildRejectReason, PlacedModule } from './build';
 import { clampParts } from './parts';
 
 /**
- * The protocol this build speaks. Sent in every snapshot and in the WebSocket URL query. 3 from plan
- * 009-2: a repair takes a part, so a protocol-2 tab must reload (its snapshot no longer parses).
+ * The protocol this build speaks. Sent in every snapshot and in the WebSocket URL query. 4 from plan
+ * 012-2: placed modules must be drawn, so a protocol-3 tab must reload (it would not show them).
  */
-export const PROTOCOL_VERSION = 3;
-/** Query parameter on `/ws` that carries the client's protocol (`/ws?protocol=3`). */
+export const PROTOCOL_VERSION = 4;
+/** Query parameter on `/ws` that carries the client's protocol (`/ws?protocol=4`). */
 export const PROTOCOL_PARAM = 'protocol';
 
 /** Largest client message the server accepts, in UTF-8 bytes. */
@@ -451,9 +452,9 @@ function parseJson(raw: string): unknown {
   }
 }
 
-function parseSnapshot(m: Record<string, unknown>): SnapshotMessage | null {
+function parseSnapshot(m: Record<string, unknown>, protocol: number): SnapshotMessage | null {
   // The protocol first (plan 009 R2): another one is incompatible whatever the other fields say.
-  if (m.protocol !== PROTOCOL_VERSION) return null;
+  if (m.protocol !== protocol) return null;
   const { version, repairs, presence, longestUptimeMs, instanceId, serverNow, uptimeStartedAt } = m;
   if (!isCount(version) || !isCount(repairs) || !isCount(presence) || !isCount(longestUptimeMs)) return null;
   if (typeof instanceId !== 'string' || !isTime(serverNow)) return null;
@@ -465,7 +466,7 @@ function parseSnapshot(m: Record<string, unknown>): SnapshotMessage | null {
   if (!faults || !blackouts || blackout === undefined || lastRepair === undefined) return null;
   return {
     type: 'snapshot',
-    protocol: PROTOCOL_VERSION,
+    protocol,
     version,
     faults,
     repairs,
@@ -501,19 +502,19 @@ function isSlot(v: unknown): v is number {
 }
 
 /**
- * Parses a message of this build's protocol from the server (WS frame or `/api/base` body).
+ * Parses a message of `protocol` (this build's by default) from the server (WS frame or `/api/base` body).
  * Returns null for invalid JSON, unknown `type`, missing or mistyped fields, or a snapshot whose
- * `protocol` is not `PROTOCOL_VERSION`. Unknown extra fields are dropped. A missing `blackoutStart`
+ * `protocol` is not the `protocol` argument. Unknown extra fields are dropped. A missing `blackoutStart`
  * or `blackoutEnd` reads as null; a present but malformed one rejects the message. The fields added
  * by plan 009 (`parts`, `lastPartSlot`, `serverNow` on `repaired`) read as their "none" value when
  * missing or malformed, so a server from before 009 (a rollback) still parses.
  */
-export function parseServerMessage(raw: string): ServerMessage | null {
+export function parseServerMessage(raw: string, protocol: number = PROTOCOL_VERSION): ServerMessage | null {
   const m = parseJson(raw);
   if (!isRecord(m)) return null;
   switch (m.type) {
     case 'snapshot':
-      return parseSnapshot(m);
+      return parseSnapshot(m, protocol);
     case 'fault': {
       const fault = parseFault(m.fault);
       const blackoutStart = optional(m.blackoutStart, parseBlackoutStart);
@@ -598,10 +599,10 @@ export function parseServerMessage(raw: string): ServerMessage | null {
  * `protocol` differs from `PROTOCOL_VERSION`, or that `parseServerMessage` rejects. The client then
  * locks repairs and shows `새 버전이 나왔어요 · 새로고침` (plan 006 B.13). Anything else is false.
  */
-export function isIncompatibleSnapshot(raw: string): boolean {
+export function isIncompatibleSnapshot(raw: string, protocol: number = PROTOCOL_VERSION): boolean {
   const m = parseJson(raw);
   if (!isRecord(m) || m.type !== 'snapshot') return false;
-  return parseServerMessage(raw) === null;
+  return parseServerMessage(raw, protocol) === null;
 }
 
 /**

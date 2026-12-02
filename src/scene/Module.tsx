@@ -8,6 +8,7 @@ import { ModuleFx } from './fx/ModuleFx';
 import { isHull, useHull } from './fx/hull';
 import { SelectRing } from './fx/SelectMarks';
 import { LAYOUT, MODEL_BOUNDS } from './layout';
+import { initMaterial } from './initMaterial';
 import { onSceneTap } from './sceneTap';
 import type { TapHit } from './tapPick';
 import type { ModuleHandle } from './moduleTypes';
@@ -15,8 +16,6 @@ import './scene.css';
 
 const DRACO = '/draco/';
 const FALLBACK_COLOR = new Color('#6f8296');
-const METALNESS = 0.3;
-const ROUGHNESS = 0.7;
 /**
  * The greenhouse and the habitat dome are the same hangar model; a tint on their own material clones
  * tells them apart without a name tag (neon): green glass for the greenhouse, warm for the dome.
@@ -114,14 +113,6 @@ function FallbackModel({ id, onHandle }: ModelProps) {
       </mesh>
     </group>
   );
-}
-
-/** Material setup done once; `feel` owns emissive from here on. */
-function initMaterial(m: MeshStandardMaterial) {
-  m.metalness = METALNESS;
-  m.roughness = ROUGHNESS;
-  m.emissive.set(0x000000);
-  m.emissiveIntensity = 0;
 }
 
 const box = new Box3();

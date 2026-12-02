@@ -3,6 +3,7 @@
  * The client never changes the base itself; it only mirrors what the server says.
  * Track `client` of `docs/plans/006-tasks.md` implements the TODO bodies.
  */
+import type { PlacedModule } from '../shared/build';
 import {
   SNAPSHOT_BLACKOUTS,
   type Blackout,
@@ -44,6 +45,8 @@ export interface BaseView {
   parts: number;
   /** Slot of the last piece collected; -1 for none. */
   lastPartSlot: number;
+  /** Placed modules in server order (plan 012). A new array only when it changes. */
+  placed: PlacedModule[];
 }
 
 export interface SyncState {
@@ -84,7 +87,10 @@ export const initialSync: SyncState = {
  *   `endedAt`. Drops the fault from `activity`.
  * - `activity`: replaces `activity`. `presence`: replaces the count.
  * - `parts` (same check): the store count, `lastPartSlot`, `version`, the clock offset (R5).
- * - `repairRejected`: nothing here (the store's hold machine handles it).
+ * - `placed` (same check; an id already listed changes nothing): appends the module, `parts`, `version`, the clock offset.
+ * - `demolished` (same check; an unknown id changes nothing): removes the module (order kept), same `parts`/`version`/offset.
+ * - `repairRejected`, `buildRejected`: nothing here (the store's hold machine and the build UI handle them).
+ * `snapshot` and the REST snapshot replace `placed` with the server's list (plan 012 B.10).
  * Returns `state` itself when nothing changes (a stale versioned message).
  */
 export function applyServerMessage(state: SyncState, msg: ServerMessage, dateNow: number): SyncState {
@@ -153,13 +159,34 @@ export function applyServerMessage(state: SyncState, msg: ServerMessage, dateNow
         clockOffsetMs: msg.serverNow - dateNow,
       };
     }
+    case 'placed': {
+      const base = state.base;
+      if (!base || msg.version < base.version || base.placed.some((p) => p.id === msg.module.id)) return state;
+      return withBuild(state, { ...base, placed: [...base.placed, msg.module] }, msg, dateNow);
+    }
+    case 'demolished': {
+      const base = state.base;
+      if (!base || msg.version < base.version || !base.placed.some((p) => p.id === msg.id)) return state;
+      return withBuild(state, { ...base, placed: base.placed.filter((p) => p.id !== msg.id) }, msg, dateNow);
+    }
     case 'repairRejected':
-    // Building arrives with plan 012-2; until then these are ignored.
-    case 'placed':
-    case 'demolished':
     case 'buildRejected':
       return state;
   }
+}
+
+/** The base after a `placed` or `demolished`: the new list with that message's parts, version and clock offset. */
+function withBuild(
+  state: SyncState,
+  base: BaseView,
+  msg: { version: number; parts: number; serverNow: number },
+  dateNow: number,
+): SyncState {
+  return {
+    ...state,
+    base: { ...base, parts: msg.parts, version: msg.version },
+    clockOffsetMs: msg.serverNow - dateNow,
+  };
 }
 
 function baseFromSnapshot(msg: SnapshotMessage): BaseView {
@@ -175,6 +202,7 @@ function baseFromSnapshot(msg: SnapshotMessage): BaseView {
     lastRepair: msg.lastRepair ? { ...msg.lastRepair, mine: null, helpers: 0, helped: false } : null,
     parts: msg.parts,
     lastPartSlot: msg.lastPartSlot,
+    placed: msg.placed,
   };
 }
 
@@ -208,4 +236,18 @@ export function canRepair(state: SyncState, connection: ConnectionStatus, faultI
     (state.base?.parts ?? 0) >= 1 &&
     (state.base?.faults.some((f) => f.id === faultId) ?? false)
   );
+}
+
+/**
+ * Building is allowed only when the socket is `open`, a WS snapshot was applied and the protocol is
+ * compatible (plan 012 B.10). Parts and blackout are not looked at here: the shared verdict
+ * (`placeVerdict`) answers those, so the client and the server never disagree on them.
+ */
+export function canBuild(state: SyncState, connection: ConnectionStatus): boolean {
+  return connection === 'open' && state.wsSynced && !state.incompatible;
+}
+
+/** `canBuild`, and `id` is one of the placed modules (plan 012 B.10). */
+export function canDemolish(state: SyncState, connection: ConnectionStatus, id: string): boolean {
+  return canBuild(state, connection) && (state.base?.placed.some((p) => p.id === id) ?? false);
 }
