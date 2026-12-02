@@ -127,18 +127,19 @@ button.build-pill {
   position: fixed;
   left: 0;
   right: 0;
-  z-index: 2;
+  /* Opaque and over the bottom stack: the fault hint under it must not read through. */
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(24, 27, 33, 0.92);
+  background: rgb(24, 27, 33);
   color: #aeb4bd;
   font-size: 14px;
   pointer-events: none;
 }
 
 .build-band.is-hot {
-  background: rgba(255, 122, 122, 0.28);
+  background: rgb(74, 40, 44);
   color: #ff7a7a;
 }
 

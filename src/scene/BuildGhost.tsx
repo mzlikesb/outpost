@@ -10,6 +10,7 @@ import {
   RingGeometry,
   Vector3,
   type BufferGeometry,
+  type Camera,
   type InstancedMesh,
 } from 'three';
 import {
@@ -25,6 +26,7 @@ import {
 import { selectBlackout, selectPlaced, useStore } from '../store';
 import { buildInsets, chipLayout, type Pt } from '../ui/buildGesture';
 import { gridShown, shownGhost } from '../ui/build';
+import { useShallow } from 'zustand/react/shallow';
 import { useBuild } from '../ui/buildStore';
 import { useSafeBottom } from '../ui/safeArea';
 import { bindBridge, buildBridge } from './buildBridge';
@@ -114,8 +116,16 @@ const v = new Vector3();
 const topPt: Pt = { x: 0, y: 0 };
 const last = { el: null as HTMLElement | null, left: NaN, top: NaN };
 
+/** Client px of a world point, into `out` (no allocation: called every frame). */
+function toScreen(camera: Camera, size: { width: number; height: number }, x: number, y: number, z: number, out: Pt) {
+  v.set(x, y, z).project(camera);
+  out.x = ((v.x + 1) / 2) * size.width;
+  out.y = ((1 - v.y) / 2) * size.height;
+}
+
 function GhostLayer() {
-  const ghost = useBuild((s) => shownGhost(s.state));
+  // `shownGhost` builds a new object for a dragged ghost: compare by value, or every store read re-renders forever.
+  const ghost = useBuild(useShallow((s) => shownGhost(s.state)));
   const open = useBuild((s) => s.state.open);
   const placed = useStore(selectPlaced);
   const parts = useStore((s) => s.sync.base?.parts ?? 0);
@@ -140,14 +150,9 @@ function GhostLayer() {
     if (!g) return;
     const x = g.cell.cx * CELL;
     const z = g.cell.cz * CELL;
-    const toScreen = (y: number, out: Pt) => {
-      v.set(x, y, z).project(state.camera);
-      out.x = ((v.x + 1) / 2) * size.width;
-      out.y = ((1 - v.y) / 2) * size.height;
-    };
-    toScreen(GHOST_TOP_Y, topPt);
-    toScreen(GHOST_ANCHOR_Y, buildBridge.anchor);
-    toScreen(0, buildBridge.foot);
+    toScreen(state.camera, size, x, GHOST_TOP_Y, z, topPt);
+    toScreen(state.camera, size, x, GHOST_ANCHOR_Y, z, buildBridge.anchor);
+    toScreen(state.camera, size, x, 0, z, buildBridge.foot);
     const el = buildBridge.chips;
     if (!el) return;
     const box = chipLayout(topPt, buildBridge.foot, insets, buildBridge.chipBox);
