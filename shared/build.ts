@@ -144,6 +144,8 @@ export function placeVerdict(
 ): PlaceVerdict {
   if (!isBuildableCell(cell) || !isBuildKind(kind)) return 'invalid';
   if (placed.some((p) => conflicts(cell, p))) return 'occupied';
+  // The `freeCells` half cannot be reached here (the target cell conflicts with nothing, so it is itself
+  // free); it stays as the defence plan 012 A.5 names, and the `occupied` check above already covers it.
   if (placed.length >= MAX_PLACED || freeCells(placed).length === 0) return 'full';
   if (blackout) return 'blackout';
   if (parts < 1) return 'noParts';

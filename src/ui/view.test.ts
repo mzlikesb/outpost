@@ -268,6 +268,7 @@ describe('historyView', () => {
     ],
     lastRepair: null,
     parts: 0,
+    placed: [],
     lastPartSlot: -1,
   };
 

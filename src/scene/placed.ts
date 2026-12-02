@@ -1,0 +1,47 @@
+/**
+ * Where a placed module stands and how its hex plinth is drawn (plan 012 D.4). Pure: the scene reads it.
+ */
+import { LAYOUT } from './layout';
+import type { InstanceTransform } from './instances';
+import { MAX_PLACED, PLACED_RADIUS, cellCenter, type PlacedModule } from '../../shared/build';
+
+/** Hex circumradius: as wide as the larger model footprint, never past a module's own `PLACED_RADIUS`. */
+export const PLINTH_RADIUS = PLACED_RADIUS;
+/** A plinth, not a platform: the model stands on top of it. */
+export const PLINTH_HEIGHT = 0.12;
+/** One instance per module that can stand. */
+export const PLINTH_CAPACITY = MAX_PLACED;
+
+export interface PlacedTransform {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  rotationY: number;
+}
+
+/** The model's group transform: on the cell centre, on the plinth, the base layout's scale, unrotated. */
+export function placedTransform(m: PlacedModule): PlacedTransform {
+  const c = cellCenter(m);
+  // `+ 0` turns -0 into 0.
+  return { x: c.x + 0, y: PLINTH_HEIGHT, z: c.z + 0, scale: LAYOUT[m.kind].scale, rotationY: 0 };
+}
+
+/** The plinth instances in list order: a unit hex scaled up, its top at the model's feet. */
+/** One plinth per placed module, at most `PLINTH_CAPACITY` (a `placed` message is appended without a cap check). */
+export function plinthInstances(list: readonly PlacedModule[]): InstanceTransform[] {
+  return list.slice(0, PLINTH_CAPACITY).map((m) => {
+    const c = cellCenter(m);
+    return {
+      x: c.x + 0,
+      y: PLINTH_HEIGHT / 2,
+      z: c.z + 0,
+      rx: 0,
+      ry: 0,
+      rz: 0,
+      sx: PLINTH_RADIUS,
+      sy: PLINTH_HEIGHT,
+      sz: PLINTH_RADIUS,
+    };
+  });
+}

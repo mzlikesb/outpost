@@ -34,9 +34,11 @@ import {
 } from './parts';
 import type { BaseModuleId } from './modules';
 import { hudReady } from './ui/view';
+import type { PlacedModule } from '../shared/build';
 import {
   applyRestSnapshot,
   applyServerMessage,
+  canBuild,
   initialSync,
   markIncompatible as markSyncIncompatible,
   serverNow,
@@ -311,6 +313,18 @@ const NO_FAULTS: readonly Fault[] = [];
 /** Current faults, oldest first (`NO_FAULTS` before the first snapshot). Same array until it changes. */
 export function selectFaults(s: Store): readonly Fault[] {
   return s.sync.base?.faults ?? NO_FAULTS;
+}
+
+const NO_PLACED: readonly PlacedModule[] = Object.freeze([]);
+
+/** Placed modules in server order (`NO_PLACED` before the first snapshot). Same array until it changes (plan 012 B.10). */
+export function selectPlaced(s: Store): readonly PlacedModule[] {
+  return s.sync.base?.placed ?? NO_PLACED;
+}
+
+/** The socket, snapshot and protocol allow building; parts and blackout are the verdict's (`canBuild`). */
+export function selectCanBuild(s: Store): boolean {
+  return canBuild(s.sync, s.connection);
 }
 
 /** The fault on module `id`, or null. */
