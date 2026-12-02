@@ -3,7 +3,7 @@
  * only: nothing here goes to the server (012-3a ships with building off; 012-3b sends `place`).
  * Pure reducer; `buildStore.ts` holds it and `BuildUi.tsx` / `scene/BuildGhost.tsx` read it.
  */
-import { isBuildableCell, type BuildKind, type Cell, type PlaceVerdict } from '../../shared/build';
+import { MAX_PLACED, isBuildableCell, type BuildKind, type Cell, type PlaceVerdict } from '../../shared/build';
 
 /** A ghost on a cell. */
 export interface Ghost {
@@ -55,28 +55,70 @@ export type BuildEvent =
   | { type: 'hintDone' };
 
 export function reduceBuild(state: BuildState, event: BuildEvent): BuildState {
-  void state;
-  void event;
-  void isBuildableCell;
-  throw new Error('TODO 012-3a');
+  if (event.type === 'toggle') {
+    if (state.open) return { ...state, open: false, drag: null, ghost: null, hint: false };
+    return { ...state, open: true, hint: !state.hintSeen, hintSeen: true };
+  }
+  if (!state.open) return state;
+  switch (event.type) {
+    case 'close':
+      return { ...state, open: false, drag: null, ghost: null, hint: false };
+    case 'clear':
+      return state.drag || state.ghost ? { ...state, drag: null, ghost: null } : state;
+    case 'dragStart':
+      if (state.drag) return state;
+      return { ...state, hint: false, drag: { mode: 'new', kind: event.kind, cell: null } };
+    case 'regrab':
+      if (state.drag || !state.ghost) return state;
+      return { ...state, drag: { mode: 'move', kind: state.ghost.kind, cell: state.ghost.cell } };
+    case 'aim': {
+      const d = state.drag;
+      if (!d) return state;
+      const cell = event.cell && isBuildableCell(event.cell) ? event.cell : null;
+      if (d.mode === 'move') return cell ? { ...state, drag: { ...d, cell } } : state;
+      return { ...state, drag: { ...d, cell } };
+    }
+    case 'release': {
+      const d = state.drag;
+      if (!d) return state;
+      if (d.mode === 'move') return { ...state, drag: null, ghost: { kind: d.kind, cell: d.cell } };
+      if (event.outcome === 'drop' && d.cell) return { ...state, drag: null, ghost: { kind: d.kind, cell: d.cell } };
+      return { ...state, drag: null };
+    }
+    case 'discard':
+      return state.ghost ? { ...state, ghost: null } : state;
+    case 'shortTap':
+      return { ...state, hint: true };
+    case 'hintDone':
+      return state.hint ? { ...state, hint: false } : state;
+  }
 }
 
 /** The ghost to draw: the dragged one, else the resting one (hidden while a new drag aims off the table). */
 export function shownGhost(state: BuildState): Ghost | null {
-  void state;
-  throw new Error('TODO 012-3a');
+  if (state.drag) return state.drag.cell ? { kind: state.drag.kind, cell: state.drag.cell } : null;
+  return state.ghost;
 }
 
 /** Buildable cells show on the ground during any drag, a re-drag included (R6). */
 export function gridShown(state: BuildState): boolean {
-  void state;
-  throw new Error('TODO 012-3a');
+  return state.open && state.drag !== null;
 }
 
 /** Why a ghost is red, one line (C.3); null for `ok` and for `invalid` (no ghost is drawn then). */
 export function verdictText(verdict: PlaceVerdict): string | null {
-  void verdict;
-  throw new Error('TODO 012-3a');
+  switch (verdict) {
+    case 'occupied':
+      return '이미 지은 곳이에요';
+    case 'full':
+      return '더 지을 자리가 없어요';
+    case 'blackout':
+      return '정전 중엔 발전기부터';
+    case 'noParts':
+      return '부품을 먼저 주워요';
+    default:
+      return null;
+  }
 }
 
 /**
@@ -90,8 +132,13 @@ export function trayNotice(input: {
   freeCount: number;
   blackout: boolean;
 }): { text: string; fetch: boolean } | null {
-  void input;
-  throw new Error('TODO 012-3a');
+  if (input.placedCount >= MAX_PLACED || input.freeCount === 0) return { text: '더 지을 자리가 없어요', fetch: false };
+  if (input.blackout) {
+    const tail = input.placedCount > 0 ? ' · 지은 모듈을 철거하면 부품 1개' : '';
+    return { text: `정전 중엔 발전기부터${tail}`, fetch: false };
+  }
+  if (input.parts < 1) return { text: '부품을 먼저 주워요', fetch: true };
+  return null;
 }
 
 /** What the build UI watches outside itself. */
@@ -109,7 +156,8 @@ export interface BuildWatch {
  * closes; the tab going hidden clears the drag and the ghost. Null when nothing changed that matters.
  */
 export function cleanupFor(prev: BuildWatch, next: BuildWatch): 'close' | 'clear' | null {
-  void prev;
-  void next;
-  throw new Error('TODO 012-3a');
+  if (next.panel && !prev.panel) return 'close';
+  if (!next.canBuild && prev.canBuild) return 'close';
+  if (!next.visible && prev.visible) return 'clear';
+  return null;
 }

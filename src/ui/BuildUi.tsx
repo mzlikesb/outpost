@@ -1,0 +1,344 @@
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { MAX_PLACED, CELL, freeCells, placeVerdict, snapToCell, type BuildKind } from '../../shared/build';
+import { moduleName } from '../modules';
+import { buildBridge } from '../scene/buildBridge';
+import { selectBlackout, selectCanBuild, selectPlaced, useStore } from '../store';
+import { cleanupFor, trayNotice, verdictText, type BuildWatch } from './build';
+import { useBuild } from './buildStore';
+import {
+  BAND_HEIGHT_PX,
+  CHIP_GAP,
+  CHIP_H,
+  CHIP_W,
+  aimPoint,
+  buildInsets,
+  chipRects,
+  dragStarted,
+  inCancelBand,
+  regrabHit,
+  regrabPoint,
+  releaseOutcome,
+  type Pt,
+} from './buildGesture';
+import { useSafeBottom } from './safeArea';
+import './build.css';
+
+const KINDS: readonly BuildKind[] = ['oxygen', 'comms'];
+const HINT_MS = 2500;
+
+/** What the server would say about `cell` right now, from the live store. */
+function liveVerdict(kind: BuildKind, cell: { cx: number; cz: number }) {
+  const s = useStore.getState();
+  return placeVerdict(selectPlaced(s), s.sync.base?.parts ?? 0, selectBlackout(s), cell, kind);
+}
+
+function pickCell(p: Pt) {
+  const g = buildBridge.pick(p.x, p.y);
+  return g ? snapToCell(g.x, g.z) : null;
+}
+
+const readViewport = () => ({ w: document.documentElement.clientWidth, h: document.documentElement.clientHeight });
+
+function useViewport() {
+  const [vp, setVp] = useState(readViewport);
+  useEffect(() => {
+    const on = () => setVp(readViewport);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  return vp;
+}
+
+/**
+ * The build UI (plan 012 C.1-C.4): the [건설] button, the tray, the drag with its cancel band, and the
+ * resting ghost's [짓기]/[취소]. Screen state only; [짓기] is drawn but off until placing is wired.
+ */
+export function BuildUi() {
+  const { open, drag, ghost, hint } = useBuild((s) => s.state);
+  const dispatch = useBuild((s) => s.dispatch);
+  const canBuild = useStore(selectCanBuild);
+  const panel = useStore((s) => s.selected !== null || s.historyOpen);
+  const parts = useStore((s) => s.sync.base?.parts ?? 0);
+  const placed = useStore(selectPlaced);
+  const blackout = useStore(selectBlackout);
+  const safe = useSafeBottom();
+  const vp = useViewport();
+  const insets = useMemo(() => buildInsets(vp.w, vp.h, safe), [vp.w, vp.h, safe]);
+  const insetsRef = useRef(insets);
+  useEffect(() => {
+    insetsRef.current = insets;
+  }, [insets]);
+  const line = useRef<SVGLineElement>(null);
+  const band = useRef<HTMLDivElement>(null);
+
+  // A panel opening, building turning impossible or the tab hiding ends what is in the air.
+  useEffect(() => {
+    const watch = (): BuildWatch => {
+      const s = useStore.getState();
+      return {
+        panel: s.selected !== null || s.historyOpen,
+        canBuild: selectCanBuild(s),
+        visible: document.visibilityState === 'visible',
+      };
+    };
+    let prev = watch();
+    const check = () => {
+      const next = watch();
+      const event = cleanupFor(prev, next);
+      prev = next;
+      if (event) useBuild.getState().dispatch({ type: event });
+    };
+    const unsub = useStore.subscribe(check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      unsub();
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hint) return;
+    const t = setTimeout(() => dispatch({ type: 'hintDone' }), HINT_MS);
+    return () => clearTimeout(t);
+  }, [hint, dispatch]);
+
+  const resting = open && ghost !== null && drag === null;
+
+  // Re-drag (C.4): a press near the resting ghost moves it; the camera and the scene never see it.
+  useEffect(() => {
+    if (!resting) return;
+    const down = (e: PointerEvent) => {
+      if (e.target !== buildBridge.canvas || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      const start = { x: e.clientX, y: e.clientY };
+      const chips = buildBridge.chips ? chipRects(buildBridge.chipBox) : [];
+      if (!regrabHit(start, buildBridge.anchor, chips)) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const foot = { x: buildBridge.foot.x, y: buildBridge.foot.y };
+      const id = e.pointerId;
+      useBuild.getState().dispatch({ type: 'regrab' });
+      const move = (ev: PointerEvent) => {
+        if (ev.pointerId !== id) return;
+        ev.stopPropagation();
+        if (!useBuild.getState().state.drag) return end();
+        const cell = pickCell(regrabPoint(foot, start, { x: ev.clientX, y: ev.clientY }));
+        useBuild.getState().dispatch({ type: 'aim', cell });
+      };
+      const up = (ev: PointerEvent) => {
+        if (ev.pointerId !== id) return;
+        ev.stopPropagation();
+        end();
+        useBuild.getState().dispatch({ type: 'release', outcome: 'drop' });
+      };
+      const end = () => {
+        window.removeEventListener('pointermove', move, true);
+        window.removeEventListener('pointerup', up, true);
+        window.removeEventListener('pointercancel', up, true);
+      };
+      window.addEventListener('pointermove', move, true);
+      window.addEventListener('pointerup', up, true);
+      window.addEventListener('pointercancel', up, true);
+    };
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
+  }, [resting]);
+
+  const notice = trayNotice({ parts, placedCount: placed.length, freeCount: freeCells(placed).length, blackout });
+
+  const toggle = () => {
+    const s = useStore.getState();
+    s.select(null);
+    s.openHistory(false);
+    dispatch({ type: 'toggle' });
+  };
+
+  // Straight from the move handler: the line and the band's glow follow the finger without a render.
+  const showDrag = (finger: Pt | null, cell: { cx: number; cz: number } | null) => {
+    band.current?.classList.toggle('is-hot', !!finger && inCancelBand(finger, insetsRef.current.bandTop));
+    const el = line.current;
+    if (!el) return;
+    const foot = finger && cell ? buildBridge.project(cell.cx * CELL, 0, cell.cz * CELL) : null;
+    if (!finger || !foot) {
+      el.style.display = 'none';
+      return;
+    }
+    el.setAttribute('x1', String(finger.x));
+    el.setAttribute('y1', String(finger.y));
+    el.setAttribute('x2', String(foot.x));
+    el.setAttribute('y2', String(foot.y));
+    el.style.display = '';
+  };
+
+  const onTileDown = (e: ReactPointerEvent<HTMLElement>, kind: BuildKind) => {
+    if (notice || useBuild.getState().state.drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const id = e.pointerId;
+    const type = e.pointerType;
+    const start = { x: e.clientX, y: e.clientY };
+    let started = false;
+    try {
+      e.currentTarget.setPointerCapture(id);
+    } catch {
+      // Capture is a nicety; the window listeners carry the drag.
+    }
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      showDrag(null, null);
+    };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      const store = useBuild.getState();
+      // The tab hid mid-drag: the state is already clear.
+      if (started && !store.state.drag) return end();
+      const finger = { x: ev.clientX, y: ev.clientY };
+      if (!started) {
+        if (!dragStarted(start, finger)) return;
+        started = true;
+        store.dispatch({ type: 'dragStart', kind });
+      }
+      const cell = pickCell(aimPoint(finger, type));
+      store.dispatch({ type: 'aim', cell });
+      showDrag(finger, cell);
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      end();
+      const store = useBuild.getState();
+      if (!started) return store.dispatch({ type: 'shortTap' });
+      const d = store.state.drag;
+      if (!d) return;
+      const finger = { x: ev.clientX, y: ev.clientY };
+      const r = buildBridge.canvas?.getBoundingClientRect();
+      const inCanvas = !!r && finger.x >= r.left && finger.x <= r.right && finger.y >= r.top && finger.y <= r.bottom;
+      const outcome =
+        ev.type === 'pointercancel'
+          ? 'cancel'
+          : releaseOutcome({
+              finger,
+              inCanvas,
+              bandTop: insetsRef.current.bandTop,
+              verdict: d.cell ? liveVerdict(d.kind, d.cell) : null,
+            });
+      store.dispatch({ type: 'release', outcome });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  const newDrag = drag?.mode === 'new';
+  const restingVerdict = resting && ghost ? verdictText(liveVerdict(ghost.kind, ghost.cell)) : null;
+  const dragVerdict = drag?.cell ? verdictText(liveVerdict(drag.kind, drag.cell)) : null;
+  const slot =
+    notice ??
+    (hint ? { text: '끌어서 놓아요', fetch: false } : null) ??
+    (restingVerdict ? { text: restingVerdict, fetch: false } : null);
+
+  return (
+    <>
+      {!panel && !drag && (
+        <button
+          type="button"
+          className={`build-toggle${open ? ' is-on' : ''}`}
+          aria-pressed={open}
+          disabled={!canBuild}
+          onClick={toggle}
+        >
+          건설
+        </button>
+      )}
+      {open && (
+        <div className={`build-tray${newDrag ? ' is-dragging' : ''}`}>
+          <span className="build-meta">{`부품 ${parts} · ${placed.length}/${MAX_PLACED}`}</span>
+          {KINDS.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              className="build-tile"
+              disabled={notice !== null}
+              onPointerDown={(e) => onTileDown(e, kind)}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <KindIcon kind={kind} />
+              <span>{moduleName(kind)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {open && !newDrag && slot && (
+        <div className="build-slot">
+          {slot.fetch ? (
+            <button
+              type="button"
+              className="build-pill"
+              onClick={() => {
+                dispatch({ type: 'close' });
+                useStore.getState().fetchParts(Date.now());
+              }}
+            >
+              {slot.text}
+            </button>
+          ) : (
+            <span className="build-pill">{slot.text}</span>
+          )}
+        </div>
+      )}
+      {newDrag && (
+        <>
+          {dragVerdict && <div className="build-reason">{dragVerdict}</div>}
+          <div className="build-band" ref={band} style={{ bottom: safe, height: BAND_HEIGHT_PX }}>
+            여기로 되돌리면 취소
+          </div>
+        </>
+      )}
+      {newDrag && (
+        <svg className="build-line" aria-hidden="true">
+          <line ref={line} style={{ display: 'none' }} />
+        </svg>
+      )}
+      {resting && ghost && (
+        <div
+          className="build-chips"
+          ref={(el) => {
+            buildBridge.chips = el;
+          }}
+          style={{ gap: CHIP_GAP }}
+        >
+          <button type="button" className="build-chip is-primary" style={{ width: CHIP_W, height: CHIP_H }} disabled>
+            짓기
+          </button>
+          <button
+            type="button"
+            className="build-chip"
+            style={{ width: CHIP_W, height: CHIP_H }}
+            onClick={() => dispatch({ type: 'discard' })}
+          >
+            취소
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Single-colour silhouettes drawn in code: a squat capsule tank, a mast with a dish. */
+function KindIcon({ kind }: { kind: BuildKind }) {
+  return (
+    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true" fill="currentColor">
+      {kind === 'oxygen' ? (
+        <>
+          <rect x="4" y="11" width="24" height="15" rx="7.5" />
+          <rect x="13" y="6" width="6" height="6" rx="1.5" />
+        </>
+      ) : (
+        <>
+          <rect x="15" y="16" width="2.4" height="12" />
+          <rect x="10" y="27" width="12" height="2.4" rx="1" />
+          <path d="M5 8a11 11 0 0 0 22 0z" />
+          <circle cx="16" cy="4.5" r="2" />
+        </>
+      )}
+    </svg>
+  );
+}

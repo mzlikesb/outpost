@@ -4,6 +4,9 @@ import { useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import { Box3, PerspectiveCamera, Vector3 } from 'three';
 import { useStore } from '../store';
+import { useBuild } from '../ui/buildStore';
+import { useSafeBottom } from '../ui/safeArea';
+import { buildLocks, buildPose } from './buildPose';
 import {
   focusPose,
   nearestAzimuth,
@@ -28,13 +31,23 @@ export function CameraRig() {
   const controls = useRef<CameraControlsImpl>(null);
   const first = useRef(true);
   const lastSelected = useRef<string | null>(null);
+  const lastBuild = useRef(false);
+  const savedInput = useRef<{ mouse: object; touches: object } | null>(null);
   const selected = useStore((s) => s.selected);
+  const buildOpen = useBuild((s) => s.state.open);
+  const safe = useSafeBottom();
   const width = useThree((s) => s.size.width);
   const height = useThree((s) => s.size.height);
   const { fov, maxDistance } = useMemo(() => {
     const f = overviewFov(width / Math.max(1, height));
     return { fov: f, maxDistance: maxCameraDistance(f, width, height) };
   }, [width, height]);
+
+  // The build view (plan 012 C.2): fixed tilt, distance and lift, turning round is all that is left.
+  const build = useMemo(
+    () => (buildOpen && width > 0 && height > 0 ? buildPose(fov, width, height, safe) : null),
+    [buildOpen, fov, width, height, safe],
+  );
 
   useEffect(() => {
     const c = controls.current;
@@ -47,10 +60,12 @@ export function CameraRig() {
     if (!c || width === 0 || height === 0) return;
     const phone = window.matchMedia(PHONE).matches;
     // Animate only when the selection changed; a resize or the first frame jumps.
-    const changed = first.current || lastSelected.current !== selected;
-    const animate = !first.current && lastSelected.current !== selected;
+    const buildChanged = lastBuild.current !== (build !== null);
+    const changed = first.current || lastSelected.current !== selected || buildChanged;
+    const animate = !first.current && (lastSelected.current !== selected || buildChanged);
     first.current = false;
     lastSelected.current = selected;
+    lastBuild.current = build !== null;
 
     const cam = c.camera;
     if (cam instanceof PerspectiveCamera && cam.fov !== fov) {
@@ -62,6 +77,25 @@ export function CameraRig() {
     // snaps to the fixed pose instead.
     if (animate) void c.normalizeRotations();
     const az = c.azimuthAngle;
+    // Only rotate is left in the build view; the controls' own buttons come back when it closes.
+    if (build && !savedInput.current) {
+      savedInput.current = { mouse: { ...c.mouseButtons }, touches: { ...c.touches } };
+      const l = buildLocks(build);
+      Object.assign(c.mouseButtons, l.mouseButtons);
+      Object.assign(c.touches, l.touches);
+    } else if (!build && savedInput.current) {
+      Object.assign(c.mouseButtons, savedInput.current.mouse);
+      Object.assign(c.touches, savedInput.current.touches);
+      savedInput.current = null;
+    }
+    if (build) {
+      const t = OVERVIEW_TARGET;
+      void c.setFocalOffset(0, -build.lift * build.distance, 0, animate);
+      void c.setTarget(t.x, t.y, t.z, animate);
+      void c.rotateTo(az, build.polar, animate);
+      void c.dollyTo(build.distance, animate);
+      return;
+    }
     if (selected === null) {
       const t = OVERVIEW_TARGET;
       // Releasing a selection (or the first frame) goes back to the first screen's direction; a resize
@@ -113,15 +147,17 @@ export function CameraRig() {
       f.target.z,
       false,
     );
-  }, [selected, width, height, fov]);
+  }, [selected, width, height, fov, build]);
 
+  const lock = build ? buildLocks(build) : null;
   return (
     <CameraControls
       ref={controls}
       makeDefault
-      maxPolarAngle={MAX_POLAR}
-      minDistance={3}
-      maxDistance={maxDistance}
+      minPolarAngle={lock?.minPolarAngle ?? 0}
+      maxPolarAngle={lock?.maxPolarAngle ?? MAX_POLAR}
+      minDistance={lock?.minDistance ?? 3}
+      maxDistance={lock?.maxDistance ?? maxDistance}
       smoothTime={0.35}
     />
   );

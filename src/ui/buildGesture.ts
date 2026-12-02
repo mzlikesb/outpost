@@ -54,37 +54,34 @@ export interface BuildInsets {
 
 /** The insets for a viewport whose bottom `safeBottom` px are the home-indicator area. */
 export function buildInsets(width: number, height: number, safeBottom: number): BuildInsets {
-  void width;
-  void height;
-  void safeBottom;
-  throw new Error('TODO 012-3a');
+  return {
+    width,
+    height,
+    hudBottom: HUD_BOTTOM_PX,
+    trayTop: height - safeBottom - TRAY_RESERVE_PX,
+    bandTop: height - safeBottom - BAND_HEIGHT_PX,
+  };
 }
 
 /** `AIM_OFFSET_PX` for `touch` and `pen`, 0 for `mouse` (and anything else). */
 export function aimOffset(pointerType: string): number {
-  void pointerType;
-  throw new Error('TODO 012-3a');
+  return pointerType === 'touch' || pointerType === 'pen' ? AIM_OFFSET_PX : 0;
 }
 
 /** The point the cell is picked under: `aimOffset` above the finger. */
 export function aimPoint(finger: Pt, pointerType: string): Pt {
-  void finger;
-  void pointerType;
-  throw new Error('TODO 012-3a');
+  return { x: finger.x, y: finger.y - aimOffset(pointerType) };
 }
 
 /** True once the pointer is `DRAG_START_PX` or more from where it went down. */
 export function dragStarted(start: Pt, now: Pt): boolean {
-  void start;
-  void now;
-  throw new Error('TODO 012-3a');
+  // Epsilon: 3.6 / 4.8 offsets sit exactly on the threshold and round just below it.
+  return Math.hypot(now.x - start.x, now.y - start.y) >= DRAG_START_PX - 1e-9;
 }
 
 /** The finger is on the cancel band (its top edge included). */
 export function inCancelBand(finger: Pt, bandTop: number): boolean {
-  void finger;
-  void bandTop;
-  throw new Error('TODO 012-3a');
+  return finger.y >= bandTop;
 }
 
 /**
@@ -97,8 +94,8 @@ export function releaseOutcome(input: {
   bandTop: number;
   verdict: PlaceVerdict | null;
 }): 'drop' | 'cancel' {
-  void input;
-  throw new Error('TODO 012-3a');
+  if (input.verdict === null || !input.inCanvas || inCancelBand(input.finger, input.bandTop)) return 'cancel';
+  return input.verdict === 'ok' ? 'drop' : 'cancel';
 }
 
 /** Top-left of the chip row, and whether it went under the ghost. */
@@ -115,17 +112,22 @@ export interface ChipBox {
  * when given (the scene calls it every frame) and returns it.
  */
 export function chipLayout(top: Pt, foot: Pt, insets: BuildInsets, out?: ChipBox): ChipBox {
-  void top;
-  void foot;
-  void insets;
-  void out;
-  throw new Error('TODO 012-3a');
+  const half = CHIP_ROW_W / 2;
+  const o = out ?? { left: 0, top: 0, flipped: false };
+  const above = top.y - CHIP_LIFT - CHIP_H;
+  o.flipped = above < insets.hudBottom + EDGE_PX;
+  o.top = o.flipped ? foot.y + CHIP_LIFT : above;
+  o.left = Math.min(Math.max(top.x - half, EDGE_PX), insets.width - EDGE_PX - CHIP_ROW_W);
+  return o;
 }
 
 /** The two chips' rectangles, [짓기] then [취소]. */
 export function chipRects(box: ChipBox): [Rect, Rect] {
-  void box;
-  throw new Error('TODO 012-3a');
+  const { left, top } = box;
+  return [
+    { left, top, right: left + CHIP_W, bottom: top + CHIP_H },
+    { left: left + CHIP_W + CHIP_GAP, top, right: left + CHIP_ROW_W, bottom: top + CHIP_H },
+  ];
 }
 
 /**
@@ -133,24 +135,16 @@ export function chipRects(box: ChipBox): [Rect, Rect] {
  * where the ghost projects, and not on a chip.
  */
 export function regrabHit(pointer: Pt, ghost: Pt, chips: readonly Rect[]): boolean {
-  void pointer;
-  void ghost;
-  void chips;
-  throw new Error('TODO 012-3a');
+  if (Math.hypot(pointer.x - ghost.x, pointer.y - ghost.y) > GHOST_GRAB_PX) return false;
+  return !chips.some((r) => pointer.x >= r.left && pointer.x <= r.right && pointer.y >= r.top && pointer.y <= r.bottom);
 }
 
 /** Re-drag is relative (C.4): the ghost's own screen point at the start plus how far the finger moved. */
 export function regrabPoint(ghostAtStart: Pt, pointerStart: Pt, pointerNow: Pt): Pt {
-  void ghostAtStart;
-  void pointerStart;
-  void pointerNow;
-  throw new Error('TODO 012-3a');
+  return { x: ghostAtStart.x + pointerNow.x - pointerStart.x, y: ghostAtStart.y + pointerNow.y - pointerStart.y };
 }
 
 /** The cell a re-drag lands on: `candidate` when it is in the table, else the last valid one. */
 export function regrabCell(candidate: Cell | null, last: Cell): Cell {
-  void candidate;
-  void last;
-  void isBuildableCell;
-  throw new Error('TODO 012-3a');
+  return candidate !== null && isBuildableCell(candidate) ? candidate : last;
 }

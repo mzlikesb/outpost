@@ -3,6 +3,7 @@ import { loadBase } from './net/api';
 import { startSocket } from './net/socket';
 import { BaseCanvas } from './scene/BaseCanvas';
 import { BottomStack } from './ui/BottomStack';
+import { BuildUi } from './ui/BuildUi';
 import { Hud } from './ui/Hud';
 import { PartsFlight } from './ui/PartsFlight';
 import { Loading } from './ui/Loading';
@@ -24,6 +25,7 @@ export function App() {
       <Hud />
       <PartsFlight />
       <BottomStack />
+      <BuildUi />
       <ScreenFlash />
     </>
   );
