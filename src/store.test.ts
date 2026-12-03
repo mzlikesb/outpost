@@ -787,6 +787,15 @@ describe('building over the wire (012-3b C.5, C.6)', () => {
     expect(st().placeWait).toBeNull();
   });
 
+  it('deselecting (a tap on empty space) also closes a placed module panel', () => {
+    st().receive(snapshot({ faults: [], placed: [placedBy('r1')] }), 0, T);
+    st().pickPlaced('m1');
+    expect(st().selectedPlaced).toBe('m1');
+    st().select(null);
+    expect(st().selectedPlaced).toBeNull();
+    expect(st().selected).toBeNull();
+  });
+
   it('a placed module panel: opening it closes the module panel and the record panel', () => {
     st().receive(snapshot({ faults: [], placed: [placedBy('r1')] }), 0, T);
     st().select('oxygen');
