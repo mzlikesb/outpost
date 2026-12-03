@@ -18,7 +18,7 @@ export interface SeenState {
   visible: boolean;
   /** The next applied message compares first (the tab just became visible, R1). */
   compareDue: boolean;
-  /** id -> `performance.now()` ms the mark ends, in the order they were marked. */
+  /** id -> `performance.now()` ms the mark ends, in the order they were marked; expired ones stay while listed. */
   fresh: Readonly<Record<string, number>>;
 }
 
@@ -95,12 +95,10 @@ export function reduceSeen(state: SeenState, event: SeenEvent): { state: SeenSta
       const r = compare(s, event.list, event.now);
       return { state: r.state, newlyFresh: r.added };
     }
-    case 'tick': {
-      const fresh = Object.fromEntries(Object.entries(state.fresh).filter(([, until]) => event.now < until));
-      let s = Object.keys(fresh).length === Object.keys(state.fresh).length ? state : { ...state, fresh };
-      if (s.visible && event.linked && !s.compareDue) s = advance(s);
-      return { state: s, newlyFresh: 0 };
-    }
+    case 'tick':
+      // Expired marks stay (hidden by `isFresh`) until their module leaves the list, so a compare
+      // that runs later with the time not yet moved never marks the same module twice.
+      return { state: state.visible && event.linked && !state.compareDue ? advance(state) : state, newlyFresh: 0 };
     case 'pagehide':
       return { state: state.visible && event.linked ? advance(state) : state, newlyFresh: 0 };
   }

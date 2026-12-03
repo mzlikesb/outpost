@@ -233,10 +233,15 @@ describe('fresh marks', () => {
     expect(isFresh(r.state, 'b', 1000 + FRESH_MS)).toBe(false);
   });
 
-  it('the tick drops expired marks', () => {
-    const s1 = run(initialSeen(T, true), [snap(T + 5000, [b], 1000)]).state;
+  it('an expired mark is no longer shown, and the module is never marked again (visible → 10 s → tick → message)', () => {
+    const s1 = run(watching(), [hide(), placedMsg(T + 1000, [old, b]), show([old, b], 1000)]).state;
     const s2 = run(s1, [tick(1000 + FRESH_MS)]).state;
-    expect(Object.keys(s2.fresh)).toEqual([]);
+    expect(freshIds(s2, 1000 + FRESH_MS)).toEqual([]);
+    // The first message after visible compares again with the time still at T: b is not new twice.
+    const r = run(s2, [other(T + 2000, [old, b], 1000 + FRESH_MS + 5)]);
+    expect(r.fresh).toBe(0);
+    expect(freshIds(r.state, 1000 + FRESH_MS + 5)).toEqual([]);
+    expect(r.state.lastSeenAt).toBe(T + 2000);
   });
 
   it('a demolished module drops out of the marks (only listed ones are fresh)', () => {
