@@ -15,7 +15,7 @@ import {
   type InstancedMesh,
 } from 'three';
 import { BUILDABLE_KINDS, type BuildKind, type PlacedModule } from '../../shared/build';
-import { SINK_MS, landPose, sinkPose, type Pose } from '../buildFx';
+import { SINK_MS, moverPose, type Pose } from '../buildFx';
 import { selectBlackout, selectPlaced, useStore } from '../store';
 import { BLACKOUT_BODY, RELIGHT_FLASH, placedLit } from './blackout';
 import { SceneErrorBoundary } from './ErrorBoundary';
@@ -105,6 +105,17 @@ export function PlacedModules() {
   useEffect(() => {
     reduced.current = reducedMotion;
   }, [reducedMotion]);
+  // Set by the frame before it walks the movers; `placeMover` is made once, so the walk allocates nothing.
+  const moving = useRef(false);
+  const frameNow = useRef(0);
+  const placeMover = useMemo(
+    () => (mover: Mover, id: string) => {
+      const p = moverPose(useStore.getState().buildFx, id, frameNow.current, reduced.current, pose.current);
+      mover.group.position.y = mover.y + p.dy;
+      mover.group.scale.setScalar(mover.scale * p.scale);
+    },
+    [],
+  );
   const registerMover = useMemo<RegisterMover>(
     () => (id, mover) => {
       if (mover) movers.current.set(id, mover);
@@ -133,19 +144,13 @@ export function PlacedModules() {
 
   useFrame((state) => {
     // Landing and sinking: only the events still in the list, each on its own group.
+    // Every mover while any motion is listed, and once more after the list empties: a module whose
+    // motion was trimmed goes back to rest (`moverPose`).
     const events = useStore.getState().buildFx;
-    if (events.length > 0) {
-      const now = performance.now();
-      for (const f of events) {
-        const mover = movers.current.get(f.module.id);
-        if (!mover) continue;
-        const p =
-          f.type === 'land'
-            ? landPose(now - f.at, pose.current, reduced.current)
-            : sinkPose(now - f.at, pose.current, reduced.current);
-        mover.group.position.y = mover.y + p.dy;
-        mover.group.scale.setScalar(mover.scale * p.scale);
-      }
+    if (events.length > 0 || moving.current) {
+      moving.current = events.length > 0;
+      frameNow.current = performance.now();
+      movers.current.forEach(placeMover);
     }
     if (edge.current) {
       edge.current = false;

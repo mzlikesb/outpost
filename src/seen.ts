@@ -124,6 +124,22 @@ export function nextFreshExpiry(state: SeenState, now: number): number | null {
   return next;
 }
 
+/**
+ * How long (ms from `realNow`) until the render clock must move: to the soonest mark ending after
+ * `renderNow` (the clock the marks are drawn at), at once if that end is already past. Null when the
+ * render clock is past every end. Waiting on the render clock (not the real one) means a timer
+ * cancelled by a state change never leaves an ended mark drawn (Codex #176).
+ */
+export function freshTickDelay(state: SeenState, renderNow: number, realNow: number): number | null {
+  const next = nextFreshExpiry(state, renderNow);
+  return next === null ? null : Math.max(0, next - realNow);
+}
+
+/** The listed modules whose mark shows at `now`. */
+export function freshShown<M extends { id: string }>(state: SeenState, list: readonly M[], now: number): M[] {
+  return list.filter((m) => isFresh(state, m.id, now));
+}
+
 /** The ids with a live mark, in the order they were marked. */
 export function freshIds(state: SeenState, now: number): string[] {
   return Object.entries(state.fresh)

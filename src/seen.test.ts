@@ -6,6 +6,8 @@ import {
   initialSeen,
   isFresh,
   nextFreshExpiry,
+  freshTickDelay,
+  freshShown,
   readLastSeen,
   reduceSeen,
   writeLastSeen,
@@ -338,5 +340,26 @@ describe('storage', () => {
       ),
     ).not.toThrow();
     expect(() => writeLastSeen(null, T)).not.toThrow();
+  });
+});
+
+describe('the marks timer runs on the render clock (Codex #176)', () => {
+  // b marked at 1000, ends at 1000 + FRESH_MS.
+  const marked = () => run(initialSeen(T, true), [snap(T + 5000, [b], 1000)]).state;
+
+  it('a mark that ended after the render clock but before now: tick at once, not never', () => {
+    const s = marked();
+    // The render clock is stale (1000); the real time is past the end (the timer was cancelled by a change).
+    expect(freshTickDelay(s, 1000, 1000 + FRESH_MS + 10)).toBe(0);
+    expect(freshTickDelay(s, 1000, 1000 + FRESH_MS - 100)).toBe(100);
+    // Once the render clock passed every end, nothing is left to wait for.
+    expect(freshTickDelay(s, 1000 + FRESH_MS, 1000 + FRESH_MS + 10)).toBeNull();
+  });
+
+  it('the marks to draw at a time: listed and not yet ended', () => {
+    const s = marked();
+    expect(freshShown(s, [old, b], 1000 + FRESH_MS - 1).map((m) => m.id)).toEqual(['b']);
+    expect(freshShown(s, [old, b], 1000 + FRESH_MS)).toEqual([]);
+    expect(freshShown(s, [old], 1000)).toEqual([]);
   });
 });

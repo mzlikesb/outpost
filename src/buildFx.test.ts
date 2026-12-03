@@ -9,6 +9,7 @@ import {
   SINK_DEPTH,
   SINK_MS,
   landPose,
+  moverPose,
   newFx,
   presenceText,
   pushBuildFx,
@@ -178,5 +179,30 @@ describe('prefers-reduced-motion (no fall, punch or sink)', () => {
   it('without the flag nothing changes', () => {
     expect(landPose(0, pose(), false)).toEqual({ dy: DROP_HEIGHT, scale: 1 });
     expect(sinkPose(0, pose(), false)).toEqual({ dy: 0, scale: 1 });
+  });
+});
+
+describe('moverPose: a module is moved only by its own live motion (Codex #176)', () => {
+  const ev = (seq: number, type: 'land' | 'sink', id: string, at: number): BuildFx => ({
+    seq,
+    type,
+    module: m(id),
+    mine: false,
+    at,
+  });
+
+  it('a module whose motion was trimmed away (or never had one) is at rest', () => {
+    // a's landing was cut by pushBuildFx while the tab was hidden; only b's event is left.
+    expect(moverPose([ev(2, 'land', 'b', 0)], 'a', 100, false, pose())).toEqual({ dy: 0, scale: 1 });
+    expect(moverPose([], 'a', 100, false, pose())).toEqual({ dy: 0, scale: 1 });
+  });
+
+  it('its own event drives it; the newest of its events wins', () => {
+    expect(moverPose([ev(1, 'land', 'a', 0)], 'a', 0, false, pose())).toEqual({ dy: DROP_HEIGHT, scale: 1 });
+    expect(moverPose([ev(1, 'land', 'a', 0), ev(2, 'sink', 'a', 0)], 'a', SINK_MS, false, pose())).toEqual({
+      dy: -SINK_DEPTH,
+      scale: 0,
+    });
+    expect(moverPose([ev(1, 'land', 'a', 0)], 'a', 0, true, pose())).toEqual({ dy: 0, scale: 1 });
   });
 });

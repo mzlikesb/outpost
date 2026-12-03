@@ -56,6 +56,22 @@ export function sinkPose(ms: number, out: Pose, reduced = false): Pose {
   return out;
 }
 
+/**
+ * Where module `id` stands at `now`: moved by its newest event still in `events`, at rest (`dy` 0,
+ * `scale` 1) when it has none. A motion trimmed by `pushBuildFx` (the tab was hidden mid-landing)
+ * thus never leaves a module half-way (Codex #176). Writes into `out`.
+ */
+export function moverPose(events: readonly BuildFx[], id: string, now: number, reduced: boolean, out: Pose): Pose {
+  let latest: BuildFx | null = null;
+  for (const f of events) if (f.module.id === id && (latest === null || f.seq > latest.seq)) latest = f;
+  if (latest === null) {
+    out.dy = 0;
+    out.scale = 1;
+    return out;
+  }
+  return latest.type === 'land' ? landPose(now - latest.at, out, reduced) : sinkPose(now - latest.at, out, reduced);
+}
+
 export interface BuildFx {
   seq: number;
   type: 'land' | 'sink';
