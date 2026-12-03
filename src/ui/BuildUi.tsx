@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { clearPanelsForBuild } from './buildPanels';
 import { CELL, freeCells, placeVerdict, snapToCell, type BuildKind } from '../../shared/build';
 import { moduleName } from '../modules';
 import { buildBridge } from '../scene/buildBridge';
@@ -199,9 +200,7 @@ export function BuildUi() {
   const notice = trayNotice({ parts, placedCount: placed.length, freeCount: freeCells(placed).length, blackout });
 
   const toggle = () => {
-    const s = useStore.getState();
-    s.select(null);
-    s.openHistory(false);
+    clearPanelsForBuild(useStore.getState());
     dispatch({ type: 'toggle' });
   };
 
