@@ -147,13 +147,13 @@ export const OVERVIEW_POINTS = Object.values(LAYOUT).flatMap((l) => {
 export const PLINTH_HEIGHT = 0.12;
 
 /**
- * What the overview must also show: a module built on any buildable cell, either kind (#150, 12/3).
- * Footprint corners from the model bounds and the top on the plinth, so a module on the near row or
- * at the left/right ends is on screen from the first view.
+ * A module built on each buildable cell, either kind: footprint corners from the model bounds and the
+ * top on the plinth, with the cell centre (#150, 12/3). The overview frames the cells on the camera's
+ * side (`placedOverviewPoints`).
  */
-export const PLACED_OVERVIEW_POINTS = BUILDABLE_CELLS.flatMap((cell) => {
+export const PLACED_OVERVIEW_CELLS = BUILDABLE_CELLS.map((cell) => {
   const c = cellCenter(cell);
-  return BUILDABLE_KINDS.flatMap((kind) => {
+  const points = BUILDABLE_KINDS.flatMap((kind) => {
     const b = MODEL_BOUNDS[kind];
     const s = LAYOUT[kind].scale;
     return [
@@ -164,7 +164,21 @@ export const PLACED_OVERVIEW_POINTS = BUILDABLE_CELLS.flatMap((cell) => {
       { x: c.x, y: b.height * s + PLINTH_HEIGHT, z: c.z },
     ];
   });
+  return { x: c.x, z: c.z, points };
 });
+
+/** A cell this far (world units) behind the base centre, seen from the camera, still counts as a side end. */
+const SIDE_SLACK = 1.5;
+
+/**
+ * The placed-module points the overview must show from direction `dir` (target to camera): the near
+ * row and the left/right ends, i.e. every cell not behind the base centre. Cells on the far side (the
+ * solar field) may be cut a little: framing them too pulled the camera back far (#174, 12/3).
+ */
+export function placedOverviewPoints(dir: { x: number; z: number }): { x: number; y: number; z: number }[] {
+  const len = Math.hypot(dir.x, dir.z) || 1;
+  return PLACED_OVERVIEW_CELLS.filter((c) => (c.x * dir.x + c.z * dir.z) / len >= -SIDE_SLACK).flatMap((c) => c.points);
+}
 
 /** Room above each module's top for its name tag or fault badge (world units). */
 const LABEL_ROOM = 2;

@@ -494,6 +494,16 @@ body {
   position: relative;
 }
 
+/* Demolish (plan 012 C.6): the same hold, in orange so it never reads as a repair (#174). */
+.repair.demolish {
+  background: #8a4513;
+  color: #fff3e6;
+}
+
+.repair.demolish .fill {
+  background: #e07b2c;
+}
+
 .sensor-line {
   margin: 0 0 4px;
   font-size: 14px;

@@ -4,7 +4,7 @@ const STARS = 90;
  * behind the belt and never shows in front of or inside it; inside the camera's far plane (400).
  * Star size does not depend on distance (`sizeAttenuation` off).
  */
-export const STAR_RADIUS = 240;
+export const STAR_RADIUS = 250;
 
 /** A few fixed stars on the upper hemisphere (x, y, z flat). Deterministic so every client sees the same sky. */
 export function starPositions(): number[] {

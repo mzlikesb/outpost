@@ -13,11 +13,12 @@ export const ASTEROID_COUNT = 1000;
 
 /**
  * Horizontal radii, heights and asteroid size (world units; size is the radius). The inner edge
- * clears the farthest camera (`cameraReach`: about 80 on 1280x800, 114 on a 0.35-aspect phone, since the overview pulled back for built modules, #150); overview
+ * clears the farthest camera (`cameraReach`: about 112 on a 0.35-aspect phone once the overview frames
+ * the built cells' near row and side ends, #174); overview
  * sight lines carried past the base are underground by the time they reach it. From the overview
  * angle it sits above the top of the view; orbiting down brings it into the sky.
  */
-export const BELT = { inner: 122, outer: 157, low: 18, high: 40, size: [0.8, 3.2] } as const;
+export const BELT = { inner: 118, outer: 153, low: 18, high: 40, size: [0.8, 3.2] } as const;
 
 /**
  * Farthest horizontal distance from the base centre any camera can reach: the pan box corner plus

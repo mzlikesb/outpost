@@ -13,7 +13,7 @@ import {
   OVERVIEW_DIR,
   OVERVIEW_MARGIN,
   OVERVIEW_POINTS,
-  PLACED_OVERVIEW_POINTS,
+  placedOverviewPoints,
   OVERVIEW_TARGET,
 } from './layout';
 
@@ -42,10 +42,11 @@ export function polarPose(horizontal: number, height: number): { polar: number; 
 }
 
 /**
- * A portrait overview looks down a little steeper (about 38 degrees instead of 33): the ring of
- * modules stands taller on a narrow screen (plan 008 A.2).
+ * A portrait overview looks down a little steeper (about 43 degrees instead of 33): the ring of
+ * modules stands taller on a narrow screen (plan 008 A.2), and since the overview frames the built
+ * cells' near row and side ends (#174) the band of empty sky over the base stays thin.
  */
-const PORTRAIT_DIR_Y = 15;
+const PORTRAIT_DIR_Y = 18;
 
 /**
  * The overview direction (camera offset from the target) turned to face `azimuth`, keeping its height
@@ -68,7 +69,7 @@ export interface OverviewPose {
 
 /**
  * The overview from `azimuth` on a `width` x `height` screen. Landscape fits the base into the free
- * area as before. Portrait (aspect 0.8 and below) fits by width with 4.5% side margins, then pushes
+ * area as before. Portrait (aspect 0.8 and below) fits by width with the same side margin, then pushes
  * the base down onto the bottom UI line (fault rings included), so the empty floor under it shrinks
  * and the spare height goes to the sky. Between 0.8 and 1.0 the two are blended.
  */
@@ -76,18 +77,15 @@ export function overviewPose(azimuth: number, fovDeg: number, width: number, hei
   const t = portraitMix(width / height);
   const dir = overviewDirAt(azimuth, t);
   const base = { target: OVERVIEW_TARGET, dir, fovDeg, width, height };
-  const land = fitDistance({ ...base, margin: OVERVIEW_MARGIN }, [...OVERVIEW_POINTS, ...PLACED_OVERVIEW_POINTS]);
+  const placed = placedOverviewPoints(dir);
+  const land = fitDistance({ ...base, margin: OVERVIEW_MARGIN }, [...OVERVIEW_POINTS, ...placed]);
   if (t === 0) return { fov: fovDeg, dir, distance: land, lift: 0 };
   const margin = {
-    side: Math.max(OVERVIEW_MARGIN.side, Math.ceil(width * 0.045)),
+    side: OVERVIEW_MARGIN.side,
     top: OVERVIEW_MARGIN.top,
     bottom: OVERVIEW_BOTTOM_UI,
   };
-  const port = liftedFit(
-    { ...base, margin },
-    [...OVERVIEW_POINTS, ...PLACED_OVERVIEW_POINTS, ...LABEL_POINTS],
-    FLOOR_RING_POINTS,
-  );
+  const port = liftedFit({ ...base, margin }, [...OVERVIEW_POINTS, ...placed, ...LABEL_POINTS], FLOOR_RING_POINTS);
   return { fov: fovDeg, dir, distance: land + (port.distance - land) * t, lift: port.lift * t };
 }
 

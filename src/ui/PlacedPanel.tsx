@@ -82,7 +82,7 @@ export function PlacedPanel() {
       <div className="panel-action">
         <button
           type="button"
-          className="repair"
+          className="repair demolish"
           disabled={!enabled || kind === 'pending'}
           onPointerDown={(e) => {
             if (!enabled || e.button > 0) return;
