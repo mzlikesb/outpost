@@ -956,8 +956,25 @@ describe('what was built while I was away (012-4 D.3, R1)', () => {
   const text = () => (st().feedback.toast ? toastText(st().feedback.toast!) : null);
 
   beforeEach(() => {
-    useStore.setState({ placeWait: null, demolish: idleDemolish, selectedPlaced: null });
+    useStore.setState({ placeWait: null, demolish: idleDemolish, selectedPlaced: null, loaded: true });
     useBuild.setState({ state: initialBuild });
+  });
+
+  it('while the loading screen covers the scene nothing is marked; the marks and toast come when it lifts', () => {
+    useStore.setState({ loaded: false });
+    st().initSeen(T - 500, true);
+    st().receive(snapshot({ faults: [], placed: [mod('b', T - 100)] }), 10, T);
+    expect(freshIds(st().seen, 10)).toEqual([]);
+    expect(text()).toBeNull();
+    expect(st().seen.lastSeenAt).toBe(T - 500);
+    st().setLoaded();
+    const now = performance.now();
+    expect(freshIds(st().seen, now)).toEqual(['b']);
+    expect(text()).toBe('내가 없는 동안 1개가 지어졌어요');
+    // Visible-then-compare (R1): the time waits for the next message.
+    expect(st().seen.lastSeenAt).toBe(T - 500);
+    st().receive({ type: 'parts', version: 6, count: 3, slot: 1, mine: false, serverNow: T + 4000 }, now + 1, T);
+    expect(st().seen.lastSeenAt).toBe(T + 4000);
   });
 
   it('the first snapshot marks what is newer than the stored time and says how many, on the server clock only', () => {

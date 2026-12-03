@@ -185,6 +185,8 @@ let sender: ((msg: ClientMessage) => void) | null = null;
 let pickupTimer: ReturnType<typeof setTimeout> | undefined;
 let pingTimer: ReturnType<typeof setTimeout> | undefined;
 let buildTimer: ReturnType<typeof setTimeout> | undefined;
+/** `document.visibilityState === 'visible'` as last told; the seen state also waits for the scene to load. */
+let pageVisible = true;
 /** A waiting ping checks again this long after its slot starts. */
 const PING_CHECK_SLACK_MS = 30;
 
@@ -222,12 +224,18 @@ export const useStore = create<Store>((set, get) => ({
   demolish: idleDemolish,
   buildFx: [],
   buildNews: null,
-  seen: initialSeen(null, true),
+  seen: initialSeen(null, false),
   nudge: 'idle',
   buildNudgeAt: null,
-  initSeen: (lastSeenAt, visible) => set({ seen: initialSeen(lastSeenAt, visible) }),
+  initSeen: (lastSeenAt, visible) => {
+    pageVisible = visible;
+    set({ seen: initialSeen(lastSeenAt, visible && get().loaded) });
+  },
   setVisible: (visible, now) => {
+    pageVisible = visible;
     const s = get();
+    // The loading screen covers the scene: the tab is not looking until it lifts (`setLoaded`).
+    if (!s.loaded) return;
     applySeen({ type: 'visibility', visible, list: s.sync.base?.placed ?? null, linked: isLinked(s), now }, now);
   },
   seenTick: (now) => applySeen({ type: 'tick', linked: isLinked(get()), now }, now),
@@ -402,6 +410,7 @@ export const useStore = create<Store>((set, get) => ({
   setLoaded: () => {
     if (get().loaded) return;
     set({ loaded: true });
+    if (pageVisible) get().setVisible(true, performance.now());
     nudgeNow(performance.now());
   },
   select: (id) => {
