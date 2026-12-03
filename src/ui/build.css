@@ -254,3 +254,26 @@ button.build-pill {
     animation: none;
   }
 }
+
+/* The one-time nudge (#174 playtest 2): a few pulses of the border and glow, then still. */
+.build-toggle.is-nudge {
+  animation: build-nudge 0.8s ease-in-out 3;
+}
+
+@keyframes build-nudge {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(143, 211, 227, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(143, 211, 227, 0.45);
+    border-color: #d6f4fb;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .build-toggle.is-nudge {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(143, 211, 227, 0.45);
+  }
+}

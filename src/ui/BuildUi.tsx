@@ -16,6 +16,7 @@ import {
   verdictText,
   type BuildWatch,
 } from './build';
+import { NUDGE_GLOW_MS } from '../buildNudge';
 import { useBuild } from './buildStore';
 import {
   BAND_HEIGHT_PX,
@@ -55,6 +56,18 @@ function pickCell(p: Pt) {
   return g ? snapToCell(g.x, g.z) : null;
 }
 
+/** True for `NUDGE_GLOW_MS` after the build nudge showed (`buildNudgeAt`, `performance.now()`). */
+function useNudgeGlow(nudgeAt: number | null): boolean {
+  // The nudge whose glow is over (by its time), so no setState runs during render or straight in an effect.
+  const [over, setOver] = useState<number | null>(null);
+  useEffect(() => {
+    if (nudgeAt === null) return;
+    const id = setTimeout(() => setOver(nudgeAt), Math.max(0, nudgeAt + NUDGE_GLOW_MS - performance.now()));
+    return () => clearTimeout(id);
+  }, [nudgeAt]);
+  return nudgeAt !== null && over !== nudgeAt;
+}
+
 const readViewport = () => ({ w: document.documentElement.clientWidth, h: document.documentElement.clientHeight });
 
 function useViewport() {
@@ -83,6 +96,8 @@ export function BuildUi() {
   const parts = useStore((s) => s.sync.base?.parts ?? 0);
   const placed = useStore(selectPlaced);
   const blackout = useStore(selectBlackout);
+  const nudgeAt = useStore((s) => s.buildNudgeAt);
+  const glow = useNudgeGlow(nudgeAt);
   const safe = useSafeBottom();
   const vp = useViewport();
   const insets = useMemo(() => buildInsets(vp.w, vp.h, safe), [vp.w, vp.h, safe]);
@@ -300,7 +315,7 @@ export function BuildUi() {
         <button
           type="button"
           // A panel covers the bottom row on a phone only; on a wide screen [건설] stays and closes it (#174 playtest).
-          className={`build-toggle${open ? ' is-on' : ''}${panel ? ' has-panel' : ''}`}
+          className={`build-toggle${open ? ' is-on' : ''}${panel ? ' has-panel' : ''}${glow && !open ? ' is-nudge' : ''}`}
           aria-pressed={open}
           disabled={!canBuild}
           onClick={toggle}

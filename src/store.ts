@@ -54,6 +54,9 @@ import {
   type WaitEvent,
 } from './buildRequest';
 import { useBuild } from './ui/buildStore';
+import { mergePresence, presenceText, pushBuildFx, type BuildFx, type PresenceLine } from './buildFx';
+import { NUDGE_TEXT, reduceNudge, type NudgeState } from './buildNudge';
+import { initialSeen, reduceSeen, writeLastSeen, type SeenEvent, type SeenState } from './seen';
 import {
   applyRestSnapshot,
   applyServerMessage,
@@ -100,6 +103,24 @@ export interface Store {
   placeWait: PlaceWait | null;
   /** The demolish hold and its wait on the open placed module's panel (C.6). */
   demolish: DemolishUi;
+  /** Landing and sinking motions of placed modules, newest last (plan 012 D.1). */
+  buildFx: readonly BuildFx[];
+  /** The last "someone built / demolished" line, to merge the next into while its toast is up (D.2). */
+  buildNews: PresenceLine | null;
+  /** `lastSeenAt` and the `새로` marks (D.3, R1). */
+  seen: SeenState;
+  /** The one-time build nudge (#174 playtest 2). */
+  nudge: NudgeState;
+  /** `performance.now()` the nudge showed, for the [건설] glow. */
+  buildNudgeAt: number | null;
+  /** Called once before the socket starts: the stored time and whether the tab is visible. */
+  initSeen: (lastSeenAt: number | null, visible: boolean) => void;
+  /** `visibilitychange`. */
+  setVisible: (visible: boolean, now: number) => void;
+  /** The minute tick. */
+  seenTick: (now: number) => void;
+  /** `pagehide`. */
+  pageHide: () => void;
   /**
    * Handles one parsed WS message. `now` is `performance.now()`, `dateNow` is `Date.now()`.
    * 1. `applyServerMessage(sync, msg, dateNow)`;
@@ -199,10 +220,24 @@ export const useStore = create<Store>((set, get) => ({
   selectedPlaced: null,
   placeWait: null,
   demolish: idleDemolish,
+  buildFx: [],
+  buildNews: null,
+  seen: initialSeen(null, true),
+  nudge: 'idle',
+  buildNudgeAt: null,
+  initSeen: (lastSeenAt, visible) => set({ seen: initialSeen(lastSeenAt, visible) }),
+  setVisible: (visible, now) => {
+    const s = get();
+    applySeen({ type: 'visibility', visible, list: s.sync.base?.placed ?? null, linked: isLinked(s), now }, now);
+  },
+  seenTick: (now) => applySeen({ type: 'tick', linked: isLinked(get()), now }, now),
+  pageHide: () => applySeen({ type: 'pagehide', linked: isLinked(get()) }, performance.now()),
   receive: (msg, now, dateNow) => {
     const prev = get();
     const sync = applyServerMessage(prev.sync, msg, dateNow);
     let { repair, feedback, pickup, partPing, partsNotice, chipFx, placeWait, demolish, selectedPlaced } = prev;
+    let { buildFx, buildNews } = prev;
+    let repairedByMe = false;
     const outbox: ClientMessage[] = [];
     const feed = (event: HoldEvent) => {
       const r = reduceHold(repair, event);
@@ -212,6 +247,7 @@ export const useStore = create<Store>((set, get) => ({
     const changed = sync.base !== prev.sync.base;
     if (msg.type === 'repaired' && changed) {
       const outcome = classifyRepaired(repair.hold, msg);
+      repairedByMe = outcome === 'mine' || outcome === 'helped';
       feedback = reduceFeedback(feedback, {
         type: 'repaired',
         outcome,
@@ -240,6 +276,26 @@ export const useStore = create<Store>((set, get) => ({
         delta: parts > before ? 1 : -1,
         mine: msg.type !== 'repaired' && msg.mine,
       };
+    }
+    // Someone's module landing or sinking, live only (a snapshot or a stale message changes nothing here).
+    if (changed && (msg.type === 'placed' || msg.type === 'demolished')) {
+      const module = msg.type === 'placed' ? msg.module : prev.sync.base?.placed.find((p) => p.id === msg.id);
+      if (module) {
+        buildFx = pushBuildFx(buildFx, { type: msg.type === 'placed' ? 'land' : 'sink', module, mine: msg.mine }, now);
+        if (!msg.mine) {
+          const t = prev.feedback.toast;
+          const showing =
+            prev.buildNews !== null && t?.kind === 'note' && t.text === presenceText(prev.buildNews) && now < t.until;
+          buildNews = mergePresence(
+            prev.buildNews,
+            msg.type === 'placed' ? 'built' : 'demolished',
+            module.kind,
+            now,
+            showing,
+          );
+          feedback = reduceFeedback(feedback, { type: 'note', text: presenceText(buildNews), now });
+        }
+      }
     }
     // Building and demolishing (012-3b): the server's answers end the waits; the panel follows the module.
     const place = reducePlace(placeWait, { type: 'message', msg });
@@ -274,6 +330,36 @@ export const useStore = create<Store>((set, get) => ({
     if (parts >= 1) partPing = reducePing(partPing, { type: 'cancel' });
     // A part came in: the notice has done its job.
     if (parts >= 1 && (prev.sync.base?.parts ?? 0) < 1) partsNotice = false;
+    let seen = prev.seen;
+    const hasClock = msg.type === 'snapshot' || (changed && 'serverNow' in msg && msg.serverNow !== null);
+    if (hasClock && sync.base && 'serverNow' in msg && msg.serverNow !== null) {
+      const linked =
+        msg.type === 'snapshot'
+          ? !sync.incompatible
+          : prev.connection === 'open' && sync.wsSynced && !sync.incompatible;
+      const r = reduceSeen(seen, {
+        type: 'applied',
+        snapshot: msg.type === 'snapshot',
+        placed: msg.type === 'placed',
+        serverNow: msg.serverNow,
+        list: sync.base.placed,
+        linked,
+        now,
+      });
+      seen = r.state;
+      if (r.newlyFresh > 0)
+        feedback = reduceFeedback(feedback, {
+          type: 'note',
+          text: `내가 없는 동안 ${r.newlyFresh}개가 지어졌어요`,
+          now,
+        });
+    }
+    let nudge = prev.nudge;
+    let buildNudgeAt = prev.buildNudgeAt;
+    const stepped = stepNudge({ ...prev, sync, feedback, nudge }, repairedByMe, now);
+    nudge = stepped.nudge;
+    feedback = stepped.feedback;
+    if (stepped.shown) buildNudgeAt = now;
     const wasDark = (prev.sync.base?.blackout ?? null) !== null;
     const isDark = (sync.base?.blackout ?? null) !== null;
     const pulse = chromaPulse(wasDark, isDark, msg.type === 'snapshot' ? 'snapshot' : 'live');
@@ -288,9 +374,15 @@ export const useStore = create<Store>((set, get) => ({
       placeWait,
       demolish,
       selectedPlaced,
+      buildFx,
+      buildNews,
+      seen,
+      nudge,
+      buildNudgeAt,
     };
     set(pulse ? { ...patch, blackoutLiveAt: now } : patch);
     for (const m of outbox) sendToServer(m);
+    saveSeen(prev.seen, seen);
     armBuildTimer(now);
   },
   applyRest: (snap, dateNow) => {
@@ -304,10 +396,13 @@ export const useStore = create<Store>((set, get) => ({
   },
   setConnection: (connection) => {
     set({ connection });
+    nudgeNow(performance.now());
     feedBuild({ type: 'link', open: connection === 'open', now: performance.now() }, performance.now());
   },
   setLoaded: () => {
-    if (!get().loaded) set({ loaded: true });
+    if (get().loaded) return;
+    set({ loaded: true });
+    nudgeNow(performance.now());
   },
   select: (id) => {
     const prev = get();
@@ -336,6 +431,7 @@ export const useStore = create<Store>((set, get) => ({
   dispatchFeedback: (event) => {
     const feedback = reduceFeedback(get().feedback, event);
     if (feedback !== get().feedback) set({ feedback });
+    nudgeNow('now' in event ? event.now : performance.now());
   },
   dispatchPickup: (event) => {
     const r = reducePickup(get().pickup, event);
@@ -421,6 +517,72 @@ export const useStore = create<Store>((set, get) => ({
     schedulePing(dateNow);
   },
 }));
+
+/** Connected and compatible for sure: socket open, a WS snapshot, a protocol that fits. */
+function isLinked(s: Store): boolean {
+  return s.connection === 'open' && s.sync.wsSynced && !s.sync.incompatible;
+}
+
+function safeStorage(): Storage | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Writes `lastSeenAt` when it moved. */
+function saveSeen(prev: SeenState, next: SeenState): void {
+  if (next.lastSeenAt !== null && next.lastSeenAt !== prev.lastSeenAt) writeLastSeen(safeStorage(), next.lastSeenAt);
+}
+
+/** Feeds a visibility, tick or pagehide event to the seen state, and tells how many were built meanwhile. */
+function applySeen(event: SeenEvent, now: number): void {
+  const s = useStore.getState();
+  const r = reduceSeen(s.seen, event);
+  const patch: Partial<Store> = {};
+  if (r.state !== s.seen) patch.seen = r.state;
+  if (r.newlyFresh > 0)
+    patch.feedback = reduceFeedback(s.feedback, {
+      type: 'note',
+      text: `내가 없는 동안 ${r.newlyFresh}개가 지어졌어요`,
+      now,
+    });
+  if (Object.keys(patch).length > 0) useStore.setState(patch);
+  saveSeen(s.seen, r.state);
+}
+
+/** One step of the build nudge on `s`: the toast it shows, the next state, and whether it showed. */
+function stepNudge(
+  s: Pick<Store, 'sync' | 'connection' | 'loaded' | 'feedback' | 'nudge'>,
+  repairedByMe: boolean,
+  now: number,
+): { nudge: NudgeState; feedback: FeedbackState; shown: boolean } {
+  const r = reduceNudge(s.nudge, {
+    ready: selectReady(s as Store),
+    canBuild: selectCanBuild(s as Store),
+    buildOpen: useBuild.getState().state.open,
+    parts: s.sync.base?.parts ?? 0,
+    faults: s.sync.base?.faults.length ?? 0,
+    repairedByMe,
+    toastShowing: s.feedback.toast !== null,
+  });
+  const feedback = r.show ? reduceFeedback(s.feedback, { type: 'note', text: NUDGE_TEXT, now }) : s.feedback;
+  return { nudge: r.state, feedback, shown: r.show };
+}
+
+/** Steps the nudge outside `receive` (a link, the load, a toast tick). */
+function nudgeNow(now: number): void {
+  const s = useStore.getState();
+  const r = stepNudge(s, false, now);
+  if (r.nudge === s.nudge && !r.shown) return;
+  useStore.setState({ nudge: r.nudge, feedback: r.feedback, ...(r.shown ? { buildNudgeAt: now } : {}) });
+}
+
+// Opening building on one's own ends the nudge for the session.
+useBuild.subscribe((b) => {
+  if (b.state.open && useStore.getState().nudge !== 'done') useStore.setState({ nudge: 'done' });
+});
 
 /** A hold of the demolish button ends when the panel's module changes. */
 function cancelDemolishHold(): void {
