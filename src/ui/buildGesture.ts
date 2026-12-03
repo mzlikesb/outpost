@@ -79,6 +79,14 @@ export function dragStarted(start: Pt, now: Pt): boolean {
   return Math.hypot(now.x - start.x, now.y - start.y) >= DRAG_START_PX - 1e-9;
 }
 
+/**
+ * A release with no move in between that is already `DRAG_START_PX` away (a quick flick): it is a
+ * drag, judged at the release point (#176 playtest). A drag that already started is not one.
+ */
+export function flickDrag(started: boolean, start: Pt, end: Pt): boolean {
+  return !started && dragStarted(start, end);
+}
+
 /** The finger is on the cancel band (its top edge included). */
 export function inCancelBand(finger: Pt, bandTop: number): boolean {
   return finger.y >= bandTop;

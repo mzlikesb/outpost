@@ -27,6 +27,9 @@
 
 /* Open: it reads as closing the tray (`닫기`), not as a bright call to act (neon #174). */
 .build-toggle.is-on {
+  /* As tall as the open tray beside it, no step above (neon #176). */
+  height: 80px;
+  border-radius: 12px;
   border-color: rgba(232, 234, 237, 0.45);
   color: #e8eaed;
 }
@@ -73,9 +76,11 @@
 .build-meta {
   flex: none;
   width: 64px;
-  color: #aeb4bd;
-  font-size: 11px;
-  white-space: nowrap;
+  /* Readable on the dark tray (neon #176); `지은 모듈` over `0/9` when it does not fit one line. */
+  color: #d5dae0;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: center;
 }
 
 .build-tile {
