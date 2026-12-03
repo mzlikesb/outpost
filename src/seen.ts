@@ -36,6 +36,8 @@ export type SeenEvent =
       list: readonly PlacedModule[];
       linked: boolean;
       now: number;
+      /** The id a live `placed` brought: it landed in front of this tab, so it is never new. */
+      arrived?: string;
     }
   | { type: 'visibility'; visible: boolean; list: readonly PlacedModule[] | null; linked: boolean; now: number }
   | { type: 'tick'; linked: boolean; now: number }
@@ -53,13 +55,14 @@ function compare(
   list: readonly PlacedModule[],
   now: number,
   mark = true,
+  arrived?: string,
 ): { state: SeenState; added: number } {
   const fresh: Record<string, number> = {};
   for (const m of list) if (m.id in state.fresh) fresh[m.id] = state.fresh[m.id]!;
   let added = 0;
   if (mark && state.lastSeenAt !== null) {
     for (const m of list) {
-      if (m.placedAt > state.lastSeenAt && !(m.id in fresh)) {
+      if (m.placedAt > state.lastSeenAt && !(m.id in fresh) && m.id !== arrived) {
         fresh[m.id] = now + FRESH_MS;
         added++;
       }
@@ -83,7 +86,7 @@ export function reduceSeen(state: SeenState, event: SeenEvent): { state: SeenSta
       }
       const due = event.snapshot || s.compareDue;
       if (due) {
-        const r = compare(s, event.list, event.now);
+        const r = compare(s, event.list, event.now, true, event.arrived);
         s = { ...r.state, compareDue: false };
         newlyFresh = r.added;
       } else s = compare(s, event.list, event.now, false).state;
@@ -112,6 +115,13 @@ export function reduceSeen(state: SeenState, event: SeenEvent): { state: SeenSta
 export function isFresh(state: SeenState, id: string, now: number): boolean {
   const until = state.fresh[id];
   return until !== undefined && now < until;
+}
+
+/** The soonest end (`performance.now()` ms) of a mark still showing at `now`; null when none is. */
+export function nextFreshExpiry(state: SeenState, now: number): number | null {
+  let next: number | null = null;
+  for (const until of Object.values(state.fresh)) if (until > now && (next === null || until < next)) next = until;
+  return next;
 }
 
 /** The ids with a live mark, in the order they were marked. */

@@ -356,6 +356,7 @@ export const useStore = create<Store>((set, get) => ({
         list: sync.base.placed,
         linked,
         now,
+        arrived: msg.type === 'placed' ? msg.module.id : undefined,
       });
       seen = r.state;
       if (r.newlyFresh > 0)

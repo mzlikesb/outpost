@@ -81,8 +81,13 @@ export class ShakeDriver {
   private startedAt = Number.NaN;
   private gain = 1;
 
-  /** Starts (or restarts) a shake at `now` (ms, same clock as `apply`), `gain` of the full offset. */
+  /**
+   * Starts (or restarts) a shake at `now` (ms, same clock as `apply`), `gain` of the full offset. A
+   * weaker one never cuts a stronger shake still running (a landing during a repair's shake).
+   */
   start(now: number, gain = 1): void {
+    const running = !Number.isNaN(this.startedAt) && now - this.startedAt < SHAKE_MS;
+    if (running && gain < this.gain) return;
     this.startedAt = now;
     this.gain = gain;
   }

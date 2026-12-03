@@ -240,3 +240,27 @@ describe('a weaker shake for my module landing (plan 012 D.1)', () => {
     expect(len(c)).toBeCloseTo(len(a), 9);
   });
 });
+
+describe('a soft kick during a running shake (QA #176)', () => {
+  it('leaves a stronger running shake alone; once it is over the soft one starts', () => {
+    const plain = new ShakeDriver();
+    const mixed = new ShakeDriver();
+    plain.start(0);
+    mixed.start(0);
+    mixed.start(40, BUILD_SHAKE_GAIN);
+    const a = v();
+    const b = v();
+    plain.apply(a, 80);
+    mixed.apply(b, 80);
+    expect(len(b)).toBeCloseTo(len(a), 9);
+    mixed.undo(b);
+    mixed.start(SHAKE_MS + 100, BUILD_SHAKE_GAIN);
+    const c = v();
+    mixed.apply(c, SHAKE_MS + 140);
+    const ref = new ShakeDriver();
+    ref.start(0, BUILD_SHAKE_GAIN);
+    const d = v();
+    ref.apply(d, 40);
+    expect(len(c)).toBeCloseTo(len(d), 9);
+  });
+});

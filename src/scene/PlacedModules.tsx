@@ -89,7 +89,11 @@ export function PlacedModules() {
     const timers = fx
       .filter((f) => f.type === 'sink' && !gone.has(f.seq))
       .map((f) =>
-        setTimeout(() => setGone((g) => new Set(g).add(f.seq)), Math.max(0, f.at + SINK_MS - performance.now()) + 20),
+        setTimeout(
+          // Only seqs still in `fx` are kept, so the set never outgrows the motions list.
+          () => setGone((g) => new Set([...g, f.seq].filter((seq) => fx.some((e) => e.seq === seq)))),
+          Math.max(0, f.at + SINK_MS - performance.now()) + 20,
+        ),
       );
     return () => timers.forEach(clearTimeout);
   }, [fx, gone]);
@@ -163,7 +167,8 @@ export function PlacedModules() {
 
   return (
     <>
-      <Plinths list={list} />
+      {/* A demolished module's plinth goes at once; the module sinks into the ground. */}
+      <Plinths list={stored} />
       {BUILDABLE_KINDS.map((kind) => (
         <PlacedKind key={kind} kind={kind} list={list} live={live} register={register} registerMover={registerMover} />
       ))}

@@ -2,7 +2,7 @@ import { Html } from '@react-three/drei';
 import { useEffect, useState } from 'react';
 import { LAYOUT, MODEL_BOUNDS } from './layout';
 import { PLINTH_HEIGHT, placedTransform } from './placed';
-import { isFresh } from '../seen';
+import { isFresh, nextFreshExpiry } from '../seen';
 import { selectPlaced, selectReady, useStore } from '../store';
 import { LABEL_WRAPPER_STYLE } from './fx/labelRules';
 import './fx/fx.css';
@@ -20,13 +20,14 @@ export function FreshMarks() {
   const ready = useStore(selectReady);
   // The time the marks are judged at: moved when the soonest one ends.
   const [now, setNow] = useState(0);
+  // Re-armed on every change and every end, for the soonest mark still showing (ended ones stay in `fresh`).
   useEffect(() => {
-    const untils = Object.values(fresh.fresh);
-    if (untils.length === 0) return;
-    const wait = Math.min(...untils) - performance.now();
-    const id = setTimeout(() => setNow(performance.now()), Math.max(0, wait) + 20);
+    const at = performance.now();
+    const next = nextFreshExpiry(fresh, Math.max(now, at));
+    if (next === null) return;
+    const id = setTimeout(() => setNow(performance.now()), Math.max(0, next - at) + 20);
     return () => clearTimeout(id);
-  }, [fresh.fresh]);
+  }, [fresh, now]);
   if (!ready) return null;
   return (
     <>

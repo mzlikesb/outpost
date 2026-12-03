@@ -984,6 +984,22 @@ describe('what was built while I was away (012-4 D.3, R1)', () => {
     }
   });
 
+  it("back after a visit, the first message is a placed (someone else's or mine): not new, and its own toast (QA #176)", () => {
+    st().initSeen(T - 500, true);
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().setVisible(true, 5);
+    const d = { id: 'd', kind: 'comms' as const, cx: 0, cz: 4, placedAt: T + 6000, reqId: 'rd' };
+    st().receive({ type: 'placed', version: 6, module: d, parts: 1, mine: false, serverNow: T + 6000 }, 10, T);
+    expect(freshIds(st().seen, 10)).toEqual([]);
+    expect(text()).toBe('누군가 통신탑을 지었어요');
+    st().setVisible(false, 20);
+    st().setVisible(true, 30);
+    const e = { id: 'e', kind: 'oxygen' as const, cx: -4, cz: 0, placedAt: T + 7000, reqId: 're' };
+    st().receive({ type: 'placed', version: 7, module: e, parts: 0, mine: true, serverNow: T + 7000 }, 40, T);
+    expect(freshIds(st().seen, 40)).toEqual([]);
+    expect(text()).not.toBe('내가 없는 동안 1개가 지어졌어요');
+  });
+
   it('the first snapshot marks what is newer than the stored time and says how many, on the server clock only', () => {
     st().initSeen(T - 500, true);
     // The socket reports open only after the snapshot is applied: still `connecting` here.

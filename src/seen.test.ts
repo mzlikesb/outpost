@@ -5,6 +5,7 @@ import {
   freshIds,
   initialSeen,
   isFresh,
+  nextFreshExpiry,
   readLastSeen,
   reduceSeen,
   writeLastSeen,
@@ -51,7 +52,7 @@ const snap = (serverNow: number, placed: PlacedModule[], now = 0, linked = true)
   linked,
   now,
 });
-const placedMsg = (serverNow: number, list: PlacedModule[], now = 0, linked = true): SeenEvent => ({
+const placedMsg = (serverNow: number, list: PlacedModule[], now = 0, linked = true, arrived?: string): SeenEvent => ({
   type: 'applied',
   snapshot: false,
   placed: true,
@@ -59,6 +60,7 @@ const placedMsg = (serverNow: number, list: PlacedModule[], now = 0, linked = tr
   list,
   linked,
   now,
+  arrived,
 });
 /** A versioned message that is not a `placed` (`parts`, `demolished`, a `repaired` with a clock). */
 const other = (serverNow: number, list: PlacedModule[], now = 0, linked = true): SeenEvent => ({
@@ -212,6 +214,59 @@ describe('reduceSeen: away and back (R1)', () => {
     const r = run(s1, [show(null, 0, false), placedMsg(T + 2000, [old, c], 10)]);
     expect(r.fresh).toBe(1);
     expect(r.state.lastSeenAt).toBe(T + 2000);
+  });
+});
+
+describe('the first message after visible (QA #176)', () => {
+  /** Back after a visit: stored T, a snapshot at T + 3000, visible (compare due). */
+  const back = () => run(initialSeen(T, true), [hide(), show([old], 0)]).state;
+
+  it('a placed: the module it brings landed in front of me, so it is not new; nothing else is either', () => {
+    const d = mod('d', T + 6000);
+    const r = run(back(), [placedMsg(T + 6000, [old, d], 10, true, 'd')]);
+    expect(r.fresh).toBe(0);
+    expect(freshIds(r.state, 10)).toEqual([]);
+    expect(r.state.compareDue).toBe(false);
+    expect(r.state.lastSeenAt).toBe(T + 6000);
+  });
+
+  it('a placed still finds what was built while away (listed before it came)', () => {
+    const d = mod('d', T + 6000);
+    // c was built while hidden with the link down: not in the visible compare's list.
+    const s1 = run(initialSeen(T, true), [hide(), hide(false), show([old], 0, false)]).state;
+    const r = run(s1, [placedMsg(T + 6000, [old, c, d], 10, true, 'd')]);
+    expect(r.fresh).toBe(1);
+    expect(freshIds(r.state, 10)).toEqual(['c']);
+  });
+
+  it('a demolished compares with the list it leaves, once', () => {
+    const s1 = run(initialSeen(T, true), [hide(), hide(false), show([old], 0, false)]).state;
+    const r = run(s1, [other(T + 6000, [c], 10), other(T + 7000, [c], 20)]);
+    expect(r.fresh).toBe(1);
+    expect(r.state.compareDue).toBe(false);
+  });
+
+  it('a snapshot compares its whole list', () => {
+    const s1 = run(initialSeen(T, true), [hide(), hide(false), show([old], 0, false)]).state;
+    const r = run(s1, [snap(T + 9000, [old, b, c], 10)]);
+    expect(r.fresh).toBe(2);
+  });
+});
+
+describe('nextFreshExpiry', () => {
+  it('is the soonest mark still to end; ended ones and none give null', () => {
+    const s = run(initialSeen(T, true), [snap(T + 5000, [b], 1000)]).state;
+    expect(nextFreshExpiry(s, 1000)).toBe(1000 + FRESH_MS);
+    expect(nextFreshExpiry(s, 1000 + FRESH_MS - 1)).toBe(1000 + FRESH_MS);
+    expect(nextFreshExpiry(s, 1000 + FRESH_MS)).toBeNull();
+    expect(nextFreshExpiry(initialSeen(T, true), 0)).toBeNull();
+  });
+
+  it('skips a mark that already ended (kept while listed) and finds a later one', () => {
+    const s1 = run(watching(), [hide(), placedMsg(T + 1000, [old, b]), show([old, b], 1000)]).state;
+    const s2 = run(s1, [hide(), placedMsg(T + 2000, [old, b, c]), show([old, b, c], 20_000)]).state;
+    expect(isFresh(s2, 'b', 20_000)).toBe(false);
+    expect(nextFreshExpiry(s2, 20_000)).toBe(20_000 + FRESH_MS);
   });
 });
 
