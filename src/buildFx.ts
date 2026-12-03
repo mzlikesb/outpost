@@ -22,9 +22,10 @@ export const SINK_DEPTH = 1;
 export const FX_KEEP_MS = 1500;
 
 /** The pose `ms` after a module landed: gravity down, then a punch. Writes `out` and returns it. */
-export function landPose(ms: number, out: Pose): Pose {
+export function landPose(ms: number, out: Pose, reduced = false): Pose {
   out.scale = 1;
-  if (ms <= 0) out.dy = DROP_HEIGHT;
+  if (reduced) out.dy = 0;
+  else if (ms <= 0) out.dy = DROP_HEIGHT;
   else if (ms < DROP_MS) out.dy = DROP_HEIGHT * (1 - (ms / DROP_MS) ** 2);
   else {
     out.dy = 0;
@@ -33,9 +34,15 @@ export function landPose(ms: number, out: Pose): Pose {
   return out;
 }
 
-/** The pose `ms` after a demolish: it shrinks and sinks (ease-in). Gone (`scale` 0) from `SINK_MS`. */
-export function sinkPose(ms: number, out: Pose): Pose {
-  if (ms <= 0) {
+/**
+ * The pose `ms` after a demolish: it shrinks and sinks (ease-in). Gone (`scale` 0) from `SINK_MS`, or at
+ * once with `reduced` (`prefers-reduced-motion`).
+ */
+export function sinkPose(ms: number, out: Pose, reduced = false): Pose {
+  if (reduced) {
+    out.dy = -SINK_DEPTH;
+    out.scale = 0;
+  } else if (ms <= 0) {
     out.dy = 0;
     out.scale = 1;
   } else if (ms >= SINK_MS) {

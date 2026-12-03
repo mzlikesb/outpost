@@ -56,7 +56,7 @@ import {
 import { useBuild } from './ui/buildStore';
 import { mergePresence, presenceText, pushBuildFx, type BuildFx, type PresenceLine } from './buildFx';
 import { NUDGE_TEXT, reduceNudge, type NudgeState } from './buildNudge';
-import { initialSeen, reduceSeen, writeLastSeen, type SeenEvent, type SeenState } from './seen';
+import { SETTLE_MS, initialSeen, reduceSeen, writeLastSeen, type SeenEvent, type SeenState } from './seen';
 import {
   applyRestSnapshot,
   applyServerMessage,
@@ -78,6 +78,8 @@ export interface Store {
   feedback: FeedbackState;
   /** The scene finished its first load (models and HDRI, or their fallbacks). Latches. */
   loaded: boolean;
+  /** `SETTLE_MS` after `loaded`: the seen state and the build nudge start looking from here. */
+  settled: boolean;
   /** Modules whose model (GLB or fallback) is mounted; the loading pill waits for all of them. */
   modelsIn: readonly BaseModuleId[];
   /** A module's model mounted. */
@@ -208,6 +210,7 @@ export const useStore = create<Store>((set, get) => ({
   repair: initialRepairUi,
   feedback: initialFeedback,
   loaded: false,
+  settled: false,
   modelsIn: [],
   markModelIn: (id) => {
     const { modelsIn } = get();
@@ -229,13 +232,13 @@ export const useStore = create<Store>((set, get) => ({
   buildNudgeAt: null,
   initSeen: (lastSeenAt, visible) => {
     pageVisible = visible;
-    set({ seen: initialSeen(lastSeenAt, visible && get().loaded) });
+    set({ seen: initialSeen(lastSeenAt, visible && get().settled) });
   },
   setVisible: (visible, now) => {
     pageVisible = visible;
     const s = get();
-    // The loading screen covers the scene: the tab is not looking until it lifts (`setLoaded`).
-    if (!s.loaded) return;
+    // The loading screen covers the scene: the tab is not looking until `SETTLE_MS` after it lifts.
+    if (!s.settled) return;
     applySeen({ type: 'visibility', visible, list: s.sync.base?.placed ?? null, linked: isLinked(s), now }, now);
   },
   seenTick: (now) => applySeen({ type: 'tick', linked: isLinked(get()), now }, now),
@@ -410,8 +413,11 @@ export const useStore = create<Store>((set, get) => ({
   setLoaded: () => {
     if (get().loaded) return;
     set({ loaded: true });
-    if (pageVisible) get().setVisible(true, performance.now());
-    nudgeNow(performance.now());
+    setTimeout(() => {
+      useStore.setState({ settled: true });
+      if (pageVisible) useStore.getState().setVisible(true, performance.now());
+      nudgeNow(performance.now());
+    }, SETTLE_MS);
   },
   select: (id) => {
     const prev = get();
@@ -563,12 +569,12 @@ function applySeen(event: SeenEvent, now: number): void {
 
 /** One step of the build nudge on `s`: the toast it shows, the next state, and whether it showed. */
 function stepNudge(
-  s: Pick<Store, 'sync' | 'connection' | 'loaded' | 'feedback' | 'nudge'>,
+  s: Pick<Store, 'sync' | 'connection' | 'loaded' | 'settled' | 'feedback' | 'nudge'>,
   repairedByMe: boolean,
   now: number,
 ): { nudge: NudgeState; feedback: FeedbackState; shown: boolean } {
   const r = reduceNudge(s.nudge, {
-    ready: selectReady(s as Store),
+    ready: selectReady(s as Store) && s.settled,
     canBuild: selectCanBuild(s as Store),
     buildOpen: useBuild.getState().state.open,
     parts: s.sync.base?.parts ?? 0,

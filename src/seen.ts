@@ -9,6 +9,11 @@ import type { PlacedModule } from '../shared/build';
 export const FRESH_MS = 10_000;
 /** The tick that moves the time while looking (ms). */
 export const SEEN_TICK_MS = 60_000;
+/**
+ * The scene's first frames after the loading screen lifts are the heaviest: what is new (`새로`, its
+ * toast) and the build nudge wait this long after it, so they are not spent while the screen catches up.
+ */
+export const SETTLE_MS = 1500;
 const KEY = 'outpost.lastSeenAt';
 
 export interface SeenState {

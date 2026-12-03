@@ -22,6 +22,7 @@ import { SceneErrorBoundary } from './ErrorBoundary';
 import { fillInstances } from './instances';
 import { initMaterial } from './initMaterial';
 import { PALETTE } from './palette';
+import { useReducedMotion } from './useReducedMotion';
 import { onSceneTap } from './sceneTap';
 import { PLINTH_CAPACITY, placedTapBoxes, placedTransform, plinthInstances } from './placed';
 
@@ -94,6 +95,12 @@ export function PlacedModules() {
   }, [fx, gone]);
   const movers = useRef(new Map<string, Mover>());
   const pose = useRef<Pose>({ dy: 0, scale: 1 });
+  // `prefers-reduced-motion`: modules appear and go at once (no fall, punch or sink).
+  const reducedMotion = useReducedMotion();
+  const reduced = useRef(reducedMotion);
+  useEffect(() => {
+    reduced.current = reducedMotion;
+  }, [reducedMotion]);
   const registerMover = useMemo<RegisterMover>(
     () => (id, mover) => {
       if (mover) movers.current.set(id, mover);
@@ -128,7 +135,10 @@ export function PlacedModules() {
       for (const f of events) {
         const mover = movers.current.get(f.module.id);
         if (!mover) continue;
-        const p = f.type === 'land' ? landPose(now - f.at, pose.current) : sinkPose(now - f.at, pose.current);
+        const p =
+          f.type === 'land'
+            ? landPose(now - f.at, pose.current, reduced.current)
+            : sinkPose(now - f.at, pose.current, reduced.current);
         mover.group.position.y = mover.y + p.dy;
         mover.group.scale.setScalar(mover.scale * p.scale);
       }

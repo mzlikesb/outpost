@@ -34,7 +34,7 @@ import { shouldShake } from './scene/shake';
 import { BUILD_WAIT_MS, DEMOLISH_HOLD_MS, idleDemolish } from './buildRequest';
 import { initialBuild } from './ui/build';
 import { useBuild } from './ui/buildStore';
-import { freshIds, initialSeen } from './seen';
+import { SETTLE_MS, freshIds, initialSeen } from './seen';
 import { NUDGE_TEXT } from './buildNudge';
 
 const T = 1_800_000_000_000;
@@ -956,25 +956,32 @@ describe('what was built while I was away (012-4 D.3, R1)', () => {
   const text = () => (st().feedback.toast ? toastText(st().feedback.toast!) : null);
 
   beforeEach(() => {
-    useStore.setState({ placeWait: null, demolish: idleDemolish, selectedPlaced: null, loaded: true });
+    useStore.setState({ placeWait: null, demolish: idleDemolish, selectedPlaced: null, loaded: true, settled: true });
     useBuild.setState({ state: initialBuild });
   });
 
-  it('while the loading screen covers the scene nothing is marked; the marks and toast come when it lifts', () => {
-    useStore.setState({ loaded: false });
-    st().initSeen(T - 500, true);
-    st().receive(snapshot({ faults: [], placed: [mod('b', T - 100)] }), 10, T);
-    expect(freshIds(st().seen, 10)).toEqual([]);
-    expect(text()).toBeNull();
-    expect(st().seen.lastSeenAt).toBe(T - 500);
-    st().setLoaded();
-    const now = performance.now();
-    expect(freshIds(st().seen, now)).toEqual(['b']);
-    expect(text()).toBe('내가 없는 동안 1개가 지어졌어요');
-    // Visible-then-compare (R1): the time waits for the next message.
-    expect(st().seen.lastSeenAt).toBe(T - 500);
-    st().receive({ type: 'parts', version: 6, count: 3, slot: 1, mine: false, serverNow: T + 4000 }, now + 1, T);
-    expect(st().seen.lastSeenAt).toBe(T + 4000);
+  it(`while loading, and for SETTLE_MS after the scene shows, nothing is marked; then the marks and toast come`, () => {
+    vi.useFakeTimers();
+    try {
+      useStore.setState({ loaded: false, settled: false });
+      st().initSeen(T - 500, true);
+      st().receive(snapshot({ faults: [], placed: [mod('b', T - 100)] }), 10, T);
+      expect(freshIds(st().seen, 10)).toEqual([]);
+      expect(text()).toBeNull();
+      st().setLoaded();
+      vi.advanceTimersByTime(SETTLE_MS - 1);
+      expect(Object.keys(st().seen.fresh)).toEqual([]);
+      expect(text()).toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(Object.keys(st().seen.fresh)).toEqual(['b']);
+      expect(text()).toBe('내가 없는 동안 1개가 지어졌어요');
+      // Visible-then-compare (R1): the time waits for the next message.
+      expect(st().seen.lastSeenAt).toBe(T - 500);
+      st().receive({ type: 'parts', version: 6, count: 3, slot: 1, mine: false, serverNow: T + 4000 }, 20, T);
+      expect(st().seen.lastSeenAt).toBe(T + 4000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('the first snapshot marks what is newer than the stored time and says how many, on the server clock only', () => {
@@ -1034,7 +1041,14 @@ describe('the build nudge (012-4, #174 playtest 2)', () => {
   const text = () => (st().feedback.toast ? toastText(st().feedback.toast!) : null);
 
   beforeEach(() => {
-    useStore.setState({ nudge: 'idle', buildNudgeAt: null, loaded: true, placeWait: null, demolish: idleDemolish });
+    useStore.setState({
+      nudge: 'idle',
+      buildNudgeAt: null,
+      loaded: true,
+      settled: true,
+      placeWait: null,
+      demolish: idleDemolish,
+    });
     useBuild.setState({ state: initialBuild });
   });
 
@@ -1065,6 +1079,24 @@ describe('the build nudge (012-4, #174 playtest 2)', () => {
     st().receive({ type: 'parts', version: 7, count: 1, slot: 1, mine: true, serverNow: T }, 4000, T);
     st().dispatchFeedback({ type: 'tick', now: 9000 });
     expect(st().buildNudgeAt).toBeNull();
+  });
+
+  it(`on arrival the nudge waits SETTLE_MS after the scene shows`, () => {
+    vi.useFakeTimers();
+    try {
+      useStore.setState({ loaded: false, settled: false });
+      st().receive(snapshot({ faults: [], parts: 1 }), 0, T);
+      st().setConnection('open');
+      st().setLoaded();
+      vi.advanceTimersByTime(SETTLE_MS - 1);
+      expect(st().nudge).not.toBe('done');
+      expect(text()).toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(text()).toBe(NUDGE_TEXT);
+      expect(st().nudge).toBe('done');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('nothing broken and a part in the store once the link is open: shows without a repair', () => {

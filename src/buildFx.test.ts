@@ -163,3 +163,20 @@ describe('the "someone built" toast (D.2)', () => {
     expect(presenceText(mergePresence(p1, 'demolished', 'comms', 100, true))).toBe('누군가 통신탑을 철거했어요');
   });
 });
+
+describe('prefers-reduced-motion (no fall, punch or sink)', () => {
+  it('a landing is at rest from the first frame', () => {
+    for (const t of [-16, 0, 1, DROP_MS / 2, DROP_MS, (DROP_MS + LAND_MS) / 2, LAND_MS])
+      expect(landPose(t, pose(), true)).toEqual({ dy: 0, scale: 1 });
+  });
+
+  it('a demolished module is gone from the first frame', () => {
+    for (const t of [-16, 0, 1, SINK_MS / 2, SINK_MS])
+      expect(sinkPose(t, pose(), true)).toEqual({ dy: -SINK_DEPTH, scale: 0 });
+  });
+
+  it('without the flag nothing changes', () => {
+    expect(landPose(0, pose(), false)).toEqual({ dy: DROP_HEIGHT, scale: 1 });
+    expect(sinkPose(0, pose(), false)).toEqual({ dy: 0, scale: 1 });
+  });
+});
