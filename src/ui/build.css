@@ -204,3 +204,26 @@ button.build-pill {
   opacity: 0.45;
   cursor: default;
 }
+
+/* A cancelled drag: the tile bounces back into the tray. */
+.build-tile.is-spring {
+  animation: build-spring 250ms ease-out;
+}
+
+@keyframes build-spring {
+  0% {
+    transform: translateY(-22px) scale(1.12);
+  }
+  60% {
+    transform: translateY(3px) scale(0.97);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .build-tile.is-spring {
+    animation: none;
+  }
+}

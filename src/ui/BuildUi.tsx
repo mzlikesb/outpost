@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { CELL, freeCells, placeVerdict, snapToCell, type BuildKind } from '../../shared/build';
 import { moduleName } from '../modules';
 import { buildBridge } from '../scene/buildBridge';
+import { actOnTap, pieceOnScreen } from '../scene/sceneTap';
+import { tapTarget } from '../scene/tapPick';
 import { selectBlackout, selectCanBuild, selectPlaced, useStore } from '../store';
 import { cleanupFor, dragLineCell, trayMeta, trayNotice, verdictText, type BuildWatch } from './build';
 import { useBuild } from './buildStore';
@@ -29,6 +31,8 @@ let clickArmedAt: number | null = null;
 
 const KINDS: readonly BuildKind[] = ['oxygen', 'comms'];
 const HINT_MS = 2500;
+/** How long a cancelled tile's spring-back plays (`build.css`). */
+const SPRING_MS = 250;
 
 /** What the server would say about `cell` right now, from the live store. */
 function liveVerdict(kind: BuildKind, cell: { cx: number; cz: number }) {
@@ -55,13 +59,15 @@ function useViewport() {
 
 /**
  * The build UI (plan 012 C.1-C.4): the [건설] button, the tray, the drag with its cancel band, and the
- * resting ghost's [짓기]/[취소]. Screen state only; [짓기] is drawn but off until placing is wired.
+ * resting ghost's [짓기]/[취소]. [짓기] sends the one `place` (`store.sendPlace`); the answer comes back through the store.
  */
 export function BuildUi() {
   const { open, drag, ghost, hint } = useBuild((s) => s.state);
   const dispatch = useBuild((s) => s.dispatch);
   const canBuild = useStore(selectCanBuild);
-  const panel = useStore((s) => s.selected !== null || s.historyOpen);
+  const panel = useStore((s) => s.selected !== null || s.historyOpen || s.selectedPlaced !== null);
+  const waiting = useStore((s) => s.placeWait !== null);
+  const [spring, setSpring] = useState<BuildKind | null>(null);
   const parts = useStore((s) => s.sync.base?.parts ?? 0);
   const placed = useStore(selectPlaced);
   const blackout = useStore(selectBlackout);
@@ -80,7 +86,7 @@ export function BuildUi() {
     const watch = (): BuildWatch => {
       const s = useStore.getState();
       return {
-        panel: s.selected !== null || s.historyOpen,
+        panel: s.selected !== null || s.historyOpen || s.selectedPlaced !== null,
         canBuild: selectCanBuild(s),
         visible: document.visibilityState === 'visible',
       };
@@ -118,7 +124,7 @@ export function BuildUi() {
     return () => window.removeEventListener('click', click, true);
   }, []);
 
-  const resting = open && ghost !== null && drag === null;
+  const resting = open && ghost !== null && drag === null && !waiting;
 
   // Re-drag (C.4): a press near the resting ghost moves it; the camera and the scene never see it.
   useEffect(() => {
@@ -132,18 +138,35 @@ export function BuildUi() {
       e.preventDefault();
       const foot = { x: buildBridge.foot.x, y: buildBridge.foot.y };
       const id = e.pointerId;
-      useBuild.getState().dispatch({ type: 'regrab' });
+      let started = false;
       const move = (ev: PointerEvent) => {
         if (ev.pointerId !== id) return;
         ev.stopPropagation();
+        const at = { x: ev.clientX, y: ev.clientY };
+        // A press on the ghost is a tap until it moves (QA 012-3a): the piece under it is still pickable.
+        if (!started) {
+          if (!dragStarted(start, at)) return;
+          started = true;
+          useBuild.getState().dispatch({ type: 'regrab' });
+        }
         if (!useBuild.getState().state.drag) return end();
-        const cell = pickCell(regrabPoint(foot, start, { x: ev.clientX, y: ev.clientY }));
-        useBuild.getState().dispatch({ type: 'aim', cell });
+        useBuild.getState().dispatch({ type: 'aim', cell: pickCell(regrabPoint(foot, start, at)) });
       };
       const up = (ev: PointerEvent) => {
         if (ev.pointerId !== id) return;
         ev.stopPropagation();
         end();
+        if (!started) {
+          const el = buildBridge.canvas;
+          if (el && ev.type === 'pointerup') {
+            actOnTap(
+              tapTarget([], pieceOnScreen(ev.clientX, ev.clientY, el, performance.now())),
+              ev.clientX,
+              ev.clientY,
+            );
+          }
+          return;
+        }
         clickArmedAt = performance.now();
         useBuild.getState().dispatch({ type: 'release', outcome: 'drop' });
       };
@@ -240,6 +263,11 @@ export function BuildUi() {
               verdict: d.cell ? liveVerdict(d.kind, d.cell) : null,
             });
       store.dispatch({ type: 'release', outcome });
+      // A cancelled drag: the tile springs back into the tray.
+      if (outcome === 'cancel') {
+        setSpring(kind);
+        setTimeout(() => setSpring(null), SPRING_MS);
+      }
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -274,8 +302,8 @@ export function BuildUi() {
             <button
               key={kind}
               type="button"
-              className="build-tile"
-              disabled={notice !== null}
+              className={spring === kind ? 'build-tile is-spring' : 'build-tile'}
+              disabled={notice !== null || waiting}
               onPointerDown={(e) => onTileDown(e, kind)}
               onContextMenu={(e) => e.preventDefault()}
             >
@@ -324,7 +352,13 @@ export function BuildUi() {
           }}
           style={{ gap: CHIP_GAP }}
         >
-          <button type="button" className="build-chip is-primary" style={{ width: CHIP_W, height: CHIP_H }} disabled>
+          <button
+            type="button"
+            className="build-chip is-primary"
+            style={{ width: CHIP_W, height: CHIP_H }}
+            disabled={liveVerdict(ghost.kind, ghost.cell) !== 'ok'}
+            onClick={() => useStore.getState().sendPlace(ghost.kind, ghost.cell, performance.now())}
+          >
             짓기
           </button>
           <button

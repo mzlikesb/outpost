@@ -34,7 +34,26 @@ import {
 } from './parts';
 import type { BaseModuleId } from './modules';
 import { hudReady } from './ui/view';
-import type { PlacedModule } from '../shared/build';
+import type { BuildKind, Cell, PlacedModule } from '../shared/build';
+import {
+  BUILD_WAIT_MS,
+  idleDemolish,
+  newReqId,
+  demolishClosesPanel,
+  demolishOutcomeText,
+  placeOutcomeText,
+  reduceDemolish,
+  reducePlace,
+  startPlace,
+  waitRemaining,
+  type DemolishEvent,
+  type DemolishOutcome,
+  type DemolishUi,
+  type PlaceOutcome,
+  type PlaceWait,
+  type WaitEvent,
+} from './buildRequest';
+import { useBuild } from './ui/buildStore';
 import {
   applyRestSnapshot,
   applyServerMessage,
@@ -75,6 +94,12 @@ export interface Store {
   chipFx: ChipFx;
   /** My last pick-up flying to the chip. */
   flight: Flight;
+  /** The placed module whose panel is open (id). Never open together with `selected` or the record panel. */
+  selectedPlaced: string | null;
+  /** My `place` waiting for the server's answer (plan 012 C.5). Survives the build UI closing. */
+  placeWait: PlaceWait | null;
+  /** The demolish hold and its wait on the open placed module's panel (C.6). */
+  demolish: DemolishUi;
   /**
    * Handles one parsed WS message. `now` is `performance.now()`, `dateNow` is `Date.now()`.
    * 1. `applyServerMessage(sync, msg, dateNow)`;
@@ -122,11 +147,23 @@ export interface Store {
   pingNextPiece: (dateNow: number) => void;
   /** The timer of a waiting ping: pings the piece once its slot has come. */
   checkPartPing: (dateNow: number) => void;
+  /**
+   * [짓기]: one `place` for `kind` on `cell`, if building is allowed and none is waiting. Never sent
+   * again, whatever happens: a lost one is asked again by the player (R5).
+   */
+  sendPlace: (kind: BuildKind, cell: Cell, now: number) => void;
+  /** The wait timers' tick: a place or a demolish that waited out `BUILD_WAIT_MS` turns into a retry. */
+  tickBuild: (now: number) => void;
+  /** Feeds the demolish hold and wait; the `demolish` it finishes goes out through the sender. */
+  dispatchDemolish: (event: DemolishEvent) => void;
+  /** Opens (or with null closes) the panel of a placed module; it closes the module and record panels. */
+  pickPlaced: (id: string | null) => void;
 }
 
 let sender: ((msg: ClientMessage) => void) | null = null;
 let pickupTimer: ReturnType<typeof setTimeout> | undefined;
 let pingTimer: ReturnType<typeof setTimeout> | undefined;
+let buildTimer: ReturnType<typeof setTimeout> | undefined;
 /** A waiting ping checks again this long after its slot starts. */
 const PING_CHECK_SLACK_MS = 30;
 
@@ -159,10 +196,13 @@ export const useStore = create<Store>((set, get) => ({
   partsNotice: false,
   chipFx: initialChipFx,
   flight: initialFlight,
+  selectedPlaced: null,
+  placeWait: null,
+  demolish: idleDemolish,
   receive: (msg, now, dateNow) => {
     const prev = get();
     const sync = applyServerMessage(prev.sync, msg, dateNow);
-    let { repair, feedback, pickup, partPing, partsNotice, chipFx } = prev;
+    let { repair, feedback, pickup, partPing, partsNotice, chipFx, placeWait, demolish, selectedPlaced } = prev;
     const outbox: ClientMessage[] = [];
     const feed = (event: HoldEvent) => {
       const r = reduceHold(repair, event);
@@ -192,8 +232,28 @@ export const useStore = create<Store>((set, get) => ({
     if (msg.type === 'parts') pickup = reducePickup(pickup, msg).pickup;
     const parts = sync.base?.parts ?? 0;
     const before = prev.sync.base?.parts;
-    if ((msg.type === 'parts' || msg.type === 'repaired') && before !== undefined && parts !== before) {
-      chipFx = { seq: chipFx.seq + 1, delta: parts > before ? 1 : -1, mine: msg.type === 'parts' && msg.mine };
+    const partsMsg =
+      msg.type === 'parts' || msg.type === 'repaired' || msg.type === 'placed' || msg.type === 'demolished';
+    if (partsMsg && before !== undefined && parts !== before) {
+      chipFx = {
+        seq: chipFx.seq + 1,
+        delta: parts > before ? 1 : -1,
+        mine: msg.type !== 'repaired' && msg.mine,
+      };
+    }
+    // Building and demolishing (012-3b): the server's answers end the waits; the panel follows the module.
+    const place = reducePlace(placeWait, { type: 'message', msg });
+    if (place.outcome && placeWait) feedback = announcePlace(feedback, place.outcome, placeWait.kind, now);
+    placeWait = place.wait;
+    const tear = reduceDemolish(demolish, { type: 'message', msg });
+    demolish = tear.ui;
+    if (tear.outcome) ({ feedback, selectedPlaced } = announceDemolish(feedback, selectedPlaced, tear.outcome, now));
+    if (selectedPlaced !== null && sync.base && !sync.base.placed.some((p) => p.id === selectedPlaced)) {
+      if (!(msg.type === 'demolished' && msg.mine) && tear.outcome !== 'gone') {
+        feedback = reduceFeedback(feedback, { type: 'note', text: '누군가 먼저 철거했어요', now });
+      }
+      selectedPlaced = null;
+      if (demolish.kind === 'holding') demolish = idleDemolish;
     }
     if (
       msg.type === 'parts' &&
@@ -215,9 +275,21 @@ export const useStore = create<Store>((set, get) => ({
     const wasDark = (prev.sync.base?.blackout ?? null) !== null;
     const isDark = (sync.base?.blackout ?? null) !== null;
     const pulse = chromaPulse(wasDark, isDark, msg.type === 'snapshot' ? 'snapshot' : 'live');
-    const patch: Partial<Store> = { sync, repair, feedback, pickup, partPing, partsNotice, chipFx };
+    const patch: Partial<Store> = {
+      sync,
+      repair,
+      feedback,
+      pickup,
+      partPing,
+      partsNotice,
+      chipFx,
+      placeWait,
+      demolish,
+      selectedPlaced,
+    };
     set(pulse ? { ...patch, blackoutLiveAt: now } : patch);
     for (const m of outbox) sendToServer(m);
+    armBuildTimer(now);
   },
   applyRest: (snap, dateNow) => {
     const sync = applyRestSnapshot(get().sync, snap, dateNow);
@@ -226,8 +298,12 @@ export const useStore = create<Store>((set, get) => ({
   markIncompatible: () => {
     const sync = markSyncIncompatible(get().sync);
     if (sync !== get().sync) set({ sync });
+    feedBuild({ type: 'incompatible' }, performance.now());
   },
-  setConnection: (connection) => set({ connection }),
+  setConnection: (connection) => {
+    set({ connection });
+    feedBuild({ type: 'link', open: connection === 'open', now: performance.now() }, performance.now());
+  },
   setLoaded: () => {
     if (!get().loaded) set({ loaded: true });
   },
@@ -237,6 +313,8 @@ export const useStore = create<Store>((set, get) => ({
     const patch: Partial<Store> = { selected: id };
     if (id !== prev.selected) patch.partsNotice = false;
     if (id !== null) {
+      cancelDemolishHold();
+      patch.selectedPlaced = null;
       patch.partPing = reducePing(get().partPing, { type: 'cancel' });
       patch.historyOpen = false;
       patch.feedback = reduceFeedback(get().feedback, { type: 'moduleTapped' });
@@ -245,7 +323,8 @@ export const useStore = create<Store>((set, get) => ({
   },
   openHistory: (open) => {
     if (open) get().dispatchHold({ type: 'cancel', now: performance.now() });
-    set(open ? { historyOpen: true, selected: null } : { historyOpen: false });
+    if (open) cancelDemolishHold();
+    set(open ? { historyOpen: true, selected: null, selectedPlaced: null } : { historyOpen: false });
   },
   dispatchHold: (event) => {
     const r = reduceHold(get().repair, event);
@@ -288,6 +367,49 @@ export const useStore = create<Store>((set, get) => ({
     set({ partPing: reducePing(partPing, { type: 'request', slot, out: pieceOut(sync.base, slot) }) });
     schedulePing(dateNow);
   },
+  sendPlace: (kind, cell, now) => {
+    if (!selectCanBuild(get()) || get().placeWait) return;
+    const reqId = newReqId();
+    set({ placeWait: startPlace(reqId, kind, cell, now) });
+    sendToServer({ type: 'place', cx: cell.cx, cz: cell.cz, kind, reqId });
+    armBuildTimer(now);
+  },
+  tickBuild: (now) => {
+    feedBuild({ type: 'tick', now }, now);
+    get().dispatchDemolish({ type: 'tick', now });
+  },
+  dispatchDemolish: (event) => {
+    const prev = get();
+    const r = reduceDemolish(prev.demolish, event);
+    const patch: Partial<Store> = {};
+    if (r.ui !== prev.demolish) patch.demolish = r.ui;
+    if (r.outcome) {
+      const now = performance.now();
+      const out = announceDemolish(prev.feedback, prev.selectedPlaced, r.outcome, now);
+      if (out.feedback !== prev.feedback) patch.feedback = out.feedback;
+      if (out.selectedPlaced !== prev.selectedPlaced) patch.selectedPlaced = out.selectedPlaced;
+    }
+    if (patch.demolish || patch.feedback || 'selectedPlaced' in patch) set(patch);
+    if (r.send) sendToServer(r.send);
+    if (r.ui !== prev.demolish && r.ui.kind === 'pending')
+      armBuildTimer('now' in event ? event.now : performance.now());
+  },
+  pickPlaced: (id) => {
+    const prev = get();
+    if (id !== prev.selectedPlaced) cancelDemolishHold();
+    if (id === null) {
+      if (prev.selectedPlaced !== null) set({ selectedPlaced: null });
+      return;
+    }
+    get().dispatchHold({ type: 'cancel', now: performance.now() });
+    set({
+      selectedPlaced: id,
+      selected: null,
+      historyOpen: false,
+      partsNotice: false,
+      partPing: reducePing(get().partPing, { type: 'cancel' }),
+    });
+  },
   checkPartPing: (dateNow) => {
     const { sync, partPing } = get();
     const slot = partSlot(serverNow(sync, dateNow));
@@ -296,6 +418,63 @@ export const useStore = create<Store>((set, get) => ({
     schedulePing(dateNow);
   },
 }));
+
+/** A hold of the demolish button ends when the panel's module changes. */
+function cancelDemolishHold(): void {
+  const { demolish, dispatchDemolish } = useStore.getState();
+  if (demolish.kind === 'holding') dispatchDemolish({ type: 'cancel', now: performance.now() });
+}
+
+/** Says what a place answer means: a toast line, and the ghost goes once it was answered (a retry keeps it). */
+function announcePlace(feedback: FeedbackState, outcome: PlaceOutcome, kind: BuildKind, now: number): FeedbackState {
+  const build = useBuild.getState();
+  if (build.state.open && (outcome.type === 'built' || outcome.type === 'rejected'))
+    build.dispatch({ type: 'discard' });
+  const text = placeOutcomeText(outcome, kind, build.state.open);
+  return text ? reduceFeedback(feedback, { type: 'note', text, now }) : feedback;
+}
+
+/** Says what a demolish answer means: a toast line, and the panel closes once the module is gone. */
+function announceDemolish(
+  feedback: FeedbackState,
+  selectedPlaced: string | null,
+  outcome: DemolishOutcome,
+  now: number,
+): { feedback: FeedbackState; selectedPlaced: string | null } {
+  const text = demolishOutcomeText(outcome);
+  return {
+    feedback: text ? reduceFeedback(feedback, { type: 'note', text, now }) : feedback,
+    selectedPlaced: demolishClosesPanel(outcome) ? null : selectedPlaced,
+  };
+}
+
+/** Feeds a link, tick or incompatible event to the place wait. */
+function feedBuild(event: WaitEvent, now: number): void {
+  const s = useStore.getState();
+  const r = reducePlace(s.placeWait, event);
+  const patch: Partial<Store> = {};
+  if (r.wait !== s.placeWait) patch.placeWait = r.wait;
+  if (r.outcome && s.placeWait) patch.feedback = announcePlace(s.feedback, r.outcome, s.placeWait.kind, now);
+  if (event.type === 'incompatible' || event.type === 'link') {
+    const d = reduceDemolish(s.demolish, event);
+    if (d.ui !== s.demolish) patch.demolish = d.ui;
+  }
+  if (Object.keys(patch).length > 0) useStore.setState(patch);
+  armBuildTimer(now);
+}
+
+/** One timer for the soonest running wait (place or demolish); it ticks `tickBuild` at the deadline. */
+function armBuildTimer(now: number): void {
+  clearTimeout(buildTimer);
+  const { placeWait, demolish } = useStore.getState();
+  const left = [placeWait?.wait, demolish.kind === 'pending' ? demolish.wait : null]
+    .map((w) => (w ? waitRemaining(w, now) : null))
+    .filter((n): n is number => n !== null);
+  if (left.length === 0) return;
+  const wait = Math.max(0, Math.min(...left, BUILD_WAIT_MS));
+  // The timer and the frame clock can drift by a millisecond: never tick before the deadline.
+  buildTimer = setTimeout(() => useStore.getState().tickBuild(Math.max(performance.now(), now + wait)), wait);
+}
 
 /** Arms the timer of a waiting ping for the start of the slot it waits for (one timer at a time). */
 function schedulePing(dateNow: number): void {

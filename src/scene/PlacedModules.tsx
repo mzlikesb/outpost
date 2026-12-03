@@ -3,7 +3,9 @@ import { useFrame } from '@react-three/fiber';
 import { Suspense, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   Color,
+  BoxGeometry,
   CylinderGeometry,
+  MeshBasicMaterial,
   Mesh,
   MeshStandardMaterial,
   Quaternion,
@@ -11,13 +13,15 @@ import {
   type BufferGeometry,
   type InstancedMesh,
 } from 'three';
-import { BUILDABLE_KINDS, type BuildKind, type PlacedModule } from '../../shared/build';
+import { BUILDABLE_KINDS, PLACED_TAP_HALF, type BuildKind, type PlacedModule } from '../../shared/build';
 import { selectBlackout, selectPlaced, useStore } from '../store';
 import { BLACKOUT_BODY, RELIGHT_FLASH, placedLit } from './blackout';
 import { SceneErrorBoundary } from './ErrorBoundary';
 import { fillInstances } from './instances';
 import { initMaterial } from './initMaterial';
 import { PALETTE } from './palette';
+import { onSceneTap } from './sceneTap';
+import { LAYOUT } from './layout';
 import { PLINTH_CAPACITY, placedTransform, plinthInstances } from './placed';
 
 const DRACO = '/draco/';
@@ -31,6 +35,16 @@ const PLINTH_MATERIAL = new MeshStandardMaterial({ color: '#5d6672', metalness: 
 /** The stand-in when a model does not load, shared like `Module.tsx`'s. */
 const FALLBACK_GEOMETRY = new CylinderGeometry(0.5, 0.6, 1, 16);
 
+/** One invisible tap box per kind (world units, outside the scaled model), shared by every module of it. */
+const TAP_MATERIAL = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+const TAP_GEOMETRY = Object.fromEntries(
+  BUILDABLE_KINDS.map((kind) => {
+    const half = PLACED_TAP_HALF[kind];
+    const height = LAYOUT[kind].tapHeight * LAYOUT[kind].scale;
+    return [kind, new BoxGeometry(half.x * 2, height, half.z * 2).translate(0, height / 2, 0)];
+  }),
+) as Record<BuildKind, BoxGeometry>;
+
 /** A kind's one material and the colour it dims from. */
 interface KindLook {
   material: MeshStandardMaterial;
@@ -40,7 +54,7 @@ type Looks = Record<BuildKind, KindLook | null>;
 
 /**
  * The modules people have built (plan 012 D.4, D.5): the same models as the base, one shared material
- * per kind, one hex plinth `InstancedMesh`. Nothing here takes taps. One `useFrame` dims and relights
+ * per kind, one hex plinth `InstancedMesh`. Only the invisible tap box of each module takes taps (C.7). One `useFrame` dims and relights
  * the two materials, so every placed module follows the blackout together and lights at the moment the
  * base modules' one-by-one relight is over.
  */
@@ -220,8 +234,18 @@ function FallbackKind({ kind, mine, register }: DrawProps) {
 function PlacedGroup({ m, children }: { m: PlacedModule; children: ReactNode }) {
   const t = placedTransform(m);
   return (
-    <group position={[t.x, t.y, t.z]} scale={t.scale} rotation-y={t.rotationY}>
-      {children}
-    </group>
+    <>
+      <group position={[t.x, t.y, t.z]} scale={t.scale} rotation-y={t.rotationY}>
+        {children}
+      </group>
+      <mesh
+        visible={false}
+        position={[t.x, 0, t.z]}
+        geometry={TAP_GEOMETRY[m.kind]}
+        material={TAP_MATERIAL}
+        userData={{ placedId: m.id, part: 'body' }}
+        onClick={onSceneTap}
+      />
+    </>
   );
 }

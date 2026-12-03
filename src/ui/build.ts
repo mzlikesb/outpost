@@ -4,6 +4,7 @@
  * Pure reducer; `buildStore.ts` holds it and `BuildUi.tsx` / `scene/BuildGhost.tsx` read it.
  */
 import { MAX_PLACED, isBuildableCell, type BuildKind, type Cell, type PlaceVerdict } from '../../shared/build';
+import { TRAY_RESERVE_PX } from './buildGesture';
 
 /** A ghost on a cell. */
 export interface Ghost {
@@ -174,4 +175,16 @@ export function cleanupFor(prev: BuildWatch, next: BuildWatch): 'close' | 'clear
   if (!next.canBuild && prev.canBuild) return 'close';
   if (!next.visible && prev.visible) return 'clear';
   return null;
+}
+
+/** [건설] button: 16 px gutter + 72 px button + 16 px air, so the bottom stack never runs under it. */
+export const TOGGLE_RESERVE_PX = 104;
+
+/**
+ * Extra padding of the bottom stack (C.1, C.5): above the tray while building is open, clear of the
+ * [건설] button on the right while that is alone on the bottom row.
+ */
+export function stackPad(input: { buildOpen: boolean; toggleShown: boolean }): { bottom: number; right: number } {
+  if (input.buildOpen) return { bottom: TRAY_RESERVE_PX, right: 0 };
+  return { bottom: 0, right: input.toggleShown ? TOGGLE_RESERVE_PX : 0 };
 }

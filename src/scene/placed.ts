@@ -1,14 +1,14 @@
 /**
  * Where a placed module stands and how its hex plinth is drawn (plan 012 D.4). Pure: the scene reads it.
  */
-import { LAYOUT } from './layout';
+import { LAYOUT, PLINTH_HEIGHT } from './layout';
 import type { InstanceTransform } from './instances';
 import { MAX_PLACED, PLACED_RADIUS, cellCenter, type PlacedModule } from '../../shared/build';
 
 /** Hex circumradius: as wide as the larger model footprint, never past a module's own `PLACED_RADIUS`. */
 export const PLINTH_RADIUS = PLACED_RADIUS;
 /** A plinth, not a platform: the model stands on top of it. */
-export const PLINTH_HEIGHT = 0.12;
+export { PLINTH_HEIGHT };
 /** One instance per module that can stand. */
 export const PLINTH_CAPACITY = MAX_PLACED;
 

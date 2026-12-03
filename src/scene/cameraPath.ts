@@ -13,6 +13,7 @@ import {
   OVERVIEW_DIR,
   OVERVIEW_MARGIN,
   OVERVIEW_POINTS,
+  PLACED_OVERVIEW_POINTS,
   OVERVIEW_TARGET,
 } from './layout';
 
@@ -75,14 +76,18 @@ export function overviewPose(azimuth: number, fovDeg: number, width: number, hei
   const t = portraitMix(width / height);
   const dir = overviewDirAt(azimuth, t);
   const base = { target: OVERVIEW_TARGET, dir, fovDeg, width, height };
-  const land = fitDistance({ ...base, margin: OVERVIEW_MARGIN }, OVERVIEW_POINTS);
+  const land = fitDistance({ ...base, margin: OVERVIEW_MARGIN }, [...OVERVIEW_POINTS, ...PLACED_OVERVIEW_POINTS]);
   if (t === 0) return { fov: fovDeg, dir, distance: land, lift: 0 };
   const margin = {
     side: Math.max(OVERVIEW_MARGIN.side, Math.ceil(width * 0.045)),
     top: OVERVIEW_MARGIN.top,
     bottom: OVERVIEW_BOTTOM_UI,
   };
-  const port = liftedFit({ ...base, margin }, [...OVERVIEW_POINTS, ...LABEL_POINTS], FLOOR_RING_POINTS);
+  const port = liftedFit(
+    { ...base, margin },
+    [...OVERVIEW_POINTS, ...PLACED_OVERVIEW_POINTS, ...LABEL_POINTS],
+    FLOOR_RING_POINTS,
+  );
   return { fov: fovDeg, dir, distance: land + (port.distance - land) * t, lift: port.lift * t };
 }
 
@@ -145,7 +150,11 @@ export interface FocusPose {
 
 /** How the camera frames a selected module (`CameraRig`). */
 export function focusPose(id: BaseModuleId, phone: boolean): FocusPose {
-  const l = LAYOUT[id];
+  return focusPoseAt(LAYOUT[id], phone);
+}
+
+/** How the camera frames any module, a placed one included: its centre on the ground and its focus distance. */
+export function focusPoseAt(l: { x: number; z: number; focusDistance: number }, phone: boolean): FocusPose {
   const fd = l.focusDistance * (phone ? PHONE_FOCUS_SCALE : 1);
   const cy = phone ? fd * 1.15 : fd * 0.55;
   const { polar, distance } = polarPose(fd, cy);

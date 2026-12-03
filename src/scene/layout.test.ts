@@ -145,7 +145,12 @@ describe('tap boxes (playtest #47: tapped the oxygen tank, got the generator)', 
 
   it('from any orbit angle, a tap on a model picks that model (body first, margin only off the models)', () => {
     const cameras = [...OVERVIEWS, ...ORBITS];
-    expect(mismatches(cameras, (ray) => pickTap(hits(ray, LAYOUT, ['body', 'margin'])))).toEqual([]);
+    expect(
+      mismatches(cameras, (ray) => {
+        const picked = pickTap(hits(ray, LAYOUT, ['body', 'margin']));
+        return typeof picked === 'string' ? picked : null;
+      }),
+    ).toEqual([]);
   });
 });
 
