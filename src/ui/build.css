@@ -5,21 +5,37 @@
   bottom: calc(12px + env(safe-area-inset-bottom));
   z-index: 2;
   min-width: 72px;
-  height: 44px;
+  /* As tall as the hint pill on its left (neon #174); the ::after keeps a 44 px finger target (C.8). */
+  height: 37px;
   padding: 0 16px;
-  border: 1.5px solid #58e0ff;
-  border-radius: 12px;
+  border: 1.5px solid #8fd3e3;
+  border-radius: 999px;
   background: rgba(16, 18, 22, 0.9);
-  color: #58e0ff;
+  color: #8fd3e3;
   font: inherit;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
 }
 
+.build-toggle::after {
+  content: '';
+  position: absolute;
+  inset: -4px -2px;
+}
+
+/* Open: it reads as closing the tray (`닫기`), not as a bright call to act (neon #174). */
 .build-toggle.is-on {
-  background: #58e0ff;
-  color: #10161a;
+  border-color: rgba(232, 234, 237, 0.45);
+  color: #e8eaed;
+}
+
+/* A panel takes the bottom row on a phone (the CameraRig breakpoint): [건설] steps aside until it closes. */
+@media (max-width: 600px) {
+  .build-toggle.has-panel {
+    display: none;
+  }
 }
 
 .build-toggle:disabled {
@@ -89,9 +105,20 @@
   color: #e8eaed;
 }
 
+.build-tile .build-cost {
+  color: #aeb4bd;
+  font-size: 11px;
+}
+
+/* Muted but legible: about 6:1 on the tray, not a 40% fade (neon #174). */
 .build-tile:disabled {
-  opacity: 0.4;
+  border-color: rgba(232, 234, 237, 0.16);
+  color: #9aa1ab;
   cursor: default;
+}
+
+.build-tile:disabled span {
+  color: #9aa1ab;
 }
 
 .build-slot {
@@ -203,4 +230,27 @@ button.build-pill {
 .build-chip:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+/* A cancelled drag: the tile bounces back into the tray. */
+.build-tile.is-spring {
+  animation: build-spring 250ms ease-out;
+}
+
+@keyframes build-spring {
+  0% {
+    transform: translateY(-22px) scale(1.12);
+  }
+  60% {
+    transform: translateY(3px) scale(0.97);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .build-tile.is-spring {
+    animation: none;
+  }
 }

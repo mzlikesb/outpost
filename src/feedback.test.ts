@@ -182,3 +182,16 @@ describe('taken (009-2 playtest 3: a tap where someone else just took the piece)
     expect(toastNote('taken')).toBeNull();
   });
 });
+
+describe('note toasts (012-3b: build and demolish answers)', () => {
+  it('a note shows its own line for TOAST_MS, replacing the toast before it', () => {
+    const s1 = run([
+      { type: 'fault', moduleId: 'oxygen', now: 0 },
+      { type: 'note', text: '다시 해 주세요', now: 100 },
+    ]);
+    expect(s1.toast).toMatchObject({ kind: 'note', until: 100 + TOAST_MS });
+    expect(toastText(s1.toast!)).toBe('다시 해 주세요');
+    expect(toastNote('note')).toBeNull();
+    expect(run([{ type: 'tick', now: 100 + TOAST_MS }], s1).toast).toBeNull();
+  });
+});

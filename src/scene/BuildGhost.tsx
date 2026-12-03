@@ -39,6 +39,9 @@ const DRACO = '/draco/';
 const OK_COLOR = '#58e0ff';
 const RED_COLOR = '#ff5a5a';
 const GRID_Y = 0.04;
+/** The ghost while a `place` waits for the server: fainter, and lifted a little. */
+const WAIT_OPACITY = 0.3;
+const WAIT_LIFT = 0.3;
 const noRaycast = () => null;
 
 // One of each, shared by every cell and every ghost: the build view draws 3 meshes.
@@ -117,10 +120,18 @@ const topPt: Pt = { x: 0, y: 0 };
 const last = { el: null as HTMLElement | null, left: NaN, top: NaN };
 
 /** Client px of a world point, into `out` (no allocation: called every frame). */
-function toScreen(camera: Camera, size: { width: number; height: number }, x: number, y: number, z: number, out: Pt) {
+function toScreen(
+  camera: Camera,
+  size: { width: number; height: number; left: number; top: number },
+  x: number,
+  y: number,
+  z: number,
+  out: Pt,
+) {
   v.set(x, y, z).project(camera);
-  out.x = ((v.x + 1) / 2) * size.width;
-  out.y = ((1 - v.y) / 2) * size.height;
+  // The canvas may not start at the page's corner: the overlay works in client px.
+  out.x = size.left + ((v.x + 1) / 2) * size.width;
+  out.y = size.top + ((1 - v.y) / 2) * size.height;
 }
 
 function GhostLayer() {
@@ -130,6 +141,7 @@ function GhostLayer() {
   const placed = useStore(selectPlaced);
   const parts = useStore((s) => s.sync.base?.parts ?? 0);
   const blackout = useStore(selectBlackout);
+  const waiting = useStore((s) => s.placeWait !== null);
   const safe = useSafeBottom();
   const size = useThree((s) => s.size);
   const insets = useMemo(() => buildInsets(size.width, size.height, safe), [size.width, size.height, safe]);
@@ -138,7 +150,8 @@ function GhostLayer() {
   // The colour changes with the verdict, never per frame.
   useLayoutEffect(() => {
     GHOST_MATERIAL.color.set(ok ? OK_COLOR : RED_COLOR);
-  }, [ok]);
+    GHOST_MATERIAL.opacity = waiting ? WAIT_OPACITY : 0.5;
+  }, [ok, waiting]);
   useEffect(() => {
     if (open) for (const k of BUILDABLE_KINDS) useGLTF.preload(`/models/${k}.glb`, DRACO);
   }, [open]);
@@ -167,7 +180,7 @@ function GhostLayer() {
   return (
     <SceneErrorBoundary fallback={<Footprint cell={ghost.cell} />}>
       <Suspense fallback={<Footprint cell={ghost.cell} />}>
-        <GhostModel key={ghost.kind} kind={ghost.kind} cell={ghost.cell} />
+        <GhostModel key={ghost.kind} kind={ghost.kind} cell={ghost.cell} lift={waiting ? WAIT_LIFT : 0} />
       </Suspense>
     </SceneErrorBoundary>
   );
@@ -184,7 +197,7 @@ function Footprint({ cell }: { cell: Cell }) {
   );
 }
 
-function GhostModel({ kind, cell }: { kind: BuildKind; cell: Cell }) {
+function GhostModel({ kind, cell, lift }: { kind: BuildKind; cell: Cell; lift: number }) {
   const { scene } = useGLTF(`/models/${kind}.glb`, DRACO);
   const model = useMemo(() => {
     let found: Mesh | null = null;
@@ -209,7 +222,7 @@ function GhostModel({ kind, cell }: { kind: BuildKind; cell: Cell }) {
     <>
       <Footprint cell={cell} />
       {model && (
-        <group position={[cell.cx * CELL, PLINTH_HEIGHT, cell.cz * CELL]} scale={LAYOUT[kind].scale}>
+        <group position={[cell.cx * CELL, PLINTH_HEIGHT + lift, cell.cz * CELL]} scale={LAYOUT[kind].scale}>
           <group
             position={model.position as [number, number, number]}
             quaternion={model.quaternion as [number, number, number, number]}

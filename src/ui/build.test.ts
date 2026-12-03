@@ -8,12 +8,18 @@ import {
   initialBuild,
   reduceBuild,
   shownGhost,
+  stackPad,
+  buildToggleShown,
+  TILE_COST,
+  TOGGLE_RESERVE_PX,
+  SLOT_LINE_PX,
   trayNotice,
   verdictText,
   type BuildEvent,
   type BuildState,
   type BuildWatch,
 } from './build';
+import { TRAY_RESERVE_PX } from './buildGesture';
 
 const run = (events: BuildEvent[], from: BuildState = initialBuild) => events.reduce(reduceBuild, from);
 const A = { cx: 0, cz: 4 };
@@ -279,9 +285,14 @@ describe('cleanupFor (C.4 정리)', () => {
 describe('QA #172 fixes', () => {
   const opened = run([{ type: 'toggle' }]);
 
-  it('trayMeta shows the cost of one build (1 part), not the store count (C.1)', () => {
-    expect(trayMeta(0)).toBe(`부품 1 · 0/${MAX_PLACED}`);
-    expect(trayMeta(3)).toBe(`부품 1 · 3/${MAX_PLACED}`);
+  it("trayMeta says how many stand base-wide in words, never in the store chip's bare `n/5` form (#174 playtest)", () => {
+    expect(trayMeta(0)).toBe(`지은 모듈 0/${MAX_PLACED}`);
+    expect(trayMeta(3)).toBe(`지은 모듈 3/${MAX_PLACED}`);
+    expect(trayMeta(3)).not.toMatch(/^부품/);
+  });
+
+  it('each tile says what one build costs (#174 playtest: "부품 1 · 0/9" read as "9 parts needed")', () => {
+    expect(TILE_COST).toBe('부품 1개');
   });
 
   it('dragLineCell: the line follows the ghost, so it hides with it off the table (C.3)', () => {
@@ -311,5 +322,36 @@ describe('QA #172 fixes', () => {
     expect(reduceBuild(off, { type: 'aim', cell: null })).toBe(off);
     const moving = run([{ type: 'release', outcome: 'drop' }, { type: 'regrab' }], on);
     expect(reduceBuild(moving, { type: 'aim', cell: { ...A } })).toBe(moving);
+  });
+});
+
+describe('bottom stack and the build controls (012-3a QA ⑤)', () => {
+  it('building open: the stack rises above the open tray and its slot line, so a toast is never behind either', () => {
+    expect(stackPad({ buildOpen: true, toggleShown: true })).toEqual({
+      bottom: TRAY_RESERVE_PX + SLOT_LINE_PX,
+      right: 0,
+    });
+    // The slot pill (.build-slot) sits 6 px over the tray and is at most 44 px tall.
+    expect(SLOT_LINE_PX).toBeGreaterThanOrEqual(6 + 44);
+  });
+
+  it('[건설] alone on the bottom row: the stack keeps clear of it on the right', () => {
+    expect(stackPad({ buildOpen: false, toggleShown: true })).toEqual({ bottom: 0, right: TOGGLE_RESERVE_PX });
+    // 16 px gutter + 72 px button + 16 px air.
+    expect(TOGGLE_RESERVE_PX).toBeGreaterThanOrEqual(16 + 72 + 8);
+  });
+
+  it('a panel hides [건설]: the stack is as before', () => {
+    expect(stackPad({ buildOpen: false, toggleShown: false })).toEqual({ bottom: 0, right: 0 });
+  });
+});
+
+describe('[건설] waits for the base (#174 playtest: it showed alone over the loading screen)', () => {
+  it('hidden until the scene has loaded and the first snapshot is in, and while a drag runs', () => {
+    expect(buildToggleShown({ loaded: false, hasBase: false, dragging: false })).toBe(false);
+    expect(buildToggleShown({ loaded: true, hasBase: false, dragging: false })).toBe(false);
+    expect(buildToggleShown({ loaded: false, hasBase: true, dragging: false })).toBe(false);
+    expect(buildToggleShown({ loaded: true, hasBase: true, dragging: false })).toBe(true);
+    expect(buildToggleShown({ loaded: true, hasBase: true, dragging: true })).toBe(false);
   });
 });

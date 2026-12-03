@@ -1,14 +1,21 @@
 /**
  * Where a placed module stands and how its hex plinth is drawn (plan 012 D.4). Pure: the scene reads it.
  */
-import { LAYOUT } from './layout';
+import { LAYOUT, MODEL_BOUNDS, PLINTH_HEIGHT } from './layout';
 import type { InstanceTransform } from './instances';
-import { MAX_PLACED, PLACED_RADIUS, cellCenter, type PlacedModule } from '../../shared/build';
+import {
+  MAX_PLACED,
+  PLACED_RADIUS,
+  PLACED_TAP_HALF,
+  cellCenter,
+  type BuildKind,
+  type PlacedModule,
+} from '../../shared/build';
 
 /** Hex circumradius: as wide as the larger model footprint, never past a module's own `PLACED_RADIUS`. */
 export const PLINTH_RADIUS = PLACED_RADIUS;
 /** A plinth, not a platform: the model stands on top of it. */
-export const PLINTH_HEIGHT = 0.12;
+export { PLINTH_HEIGHT };
 /** One instance per module that can stand. */
 export const PLINTH_CAPACITY = MAX_PLACED;
 
@@ -44,4 +51,31 @@ export function plinthInstances(list: readonly PlacedModule[]): InstanceTransfor
       sz: PLINTH_RADIUS,
     };
   });
+}
+
+/** One invisible tap box of a placed module, world units, standing on the ground at the cell centre. */
+export interface PlacedTapBox {
+  part: 'body' | 'margin';
+  halfX: number;
+  halfZ: number;
+  height: number;
+}
+
+/**
+ * A placed module's two tap boxes, like a base module's (`Module.tsx` `TapBox`, #47 / #105): `body` the
+ * size of the model and a wider `margin` for fingers. Only a body beats another module's body, so the
+ * margin of a module in front never takes a tap on the base module behind it (#174 QA).
+ */
+export function placedTapBoxes(kind: BuildKind): [PlacedTapBox, PlacedTapBox] {
+  const s = LAYOUT[kind].scale;
+  const b = MODEL_BOUNDS[kind];
+  return [
+    { part: 'body', halfX: b.halfX * s, halfZ: b.halfZ * s, height: b.height * s },
+    {
+      part: 'margin',
+      halfX: PLACED_TAP_HALF[kind].x,
+      halfZ: PLACED_TAP_HALF[kind].z,
+      height: LAYOUT[kind].tapHeight * s,
+    },
+  ];
 }

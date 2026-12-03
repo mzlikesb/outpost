@@ -3,6 +3,8 @@ import { fitDistance, overviewFov, project, type FrameSpec } from './framing';
 import { overviewPose } from './cameraPath';
 import {
   FLOOR_RING_POINTS,
+  FRONT_ROW_DEPTH,
+  placedOverviewPoints,
   LABEL_POINTS,
   OVERVIEW_BOTTOM_UI,
   OVERVIEW_DIR,
@@ -85,8 +87,12 @@ describe('portrait overview (plan 008 A.2)', () => {
     };
     return (p: { x: number; y: number; z: number }) => px(s, pose.distance, p);
   }
-  const lowest = (w: number, h: number, az = 0) =>
-    Math.max(...[...OVERVIEW_POINTS, ...FLOOR_RING_POINTS].map((p) => screen(w, h, az)(p).y));
+  // The base and, on a portrait phone, the built cells' front row it frames (#174).
+  const lowest = (w: number, h: number, az = 0) => {
+    const dir = overviewPose(az, overviewFov(w / h), w, h).dir;
+    const pts = [...OVERVIEW_POINTS, ...placedOverviewPoints(dir, FRONT_ROW_DEPTH), ...FLOOR_RING_POINTS];
+    return Math.max(...pts.map((p) => screen(w, h, az)(p).y));
+  };
 
   for (const [w, h] of [
     [390, 844],
@@ -115,12 +121,13 @@ describe('portrait overview (plan 008 A.2)', () => {
     });
   }
 
-  it('desktop overviews are unchanged (1280x800, 1920x1080, 2560x1080)', () => {
-    // Fitted distances before plan 008, at azimuths 0, 1, 2.5 and -2.
+  it('desktop overviews are pinned (1280x800, 1920x1080, 2560x1080)', () => {
+    // Fitted distances at azimuths 0, 1, 2.5 and -2. Pulled back from 20.99 / 20.27 (plan 008) when the
+    // overview began to frame every buildable cell (#150, 12/3).
     const before: Record<string, number[]> = {
-      '1280x800': [20.9872, 22.9006, 24.3783, 17.9245],
-      '1920x1080': [20.2669, 22.1174, 23.5465, 17.305],
-      '2560x1080': [20.2669, 22.1174, 23.5465, 17.305],
+      '1280x800': [30.9676, 33.5266, 33.1007, 28.2323],
+      '1920x1080': [29.919, 32.3939, 31.982, 27.2737],
+      '2560x1080': [29.919, 32.3939, 31.982, 27.2737],
     };
     for (const [key, ds] of Object.entries(before)) {
       const [w, h] = key.split('x').map(Number) as [number, number];

@@ -8,9 +8,13 @@
  */
 import type { BaseModuleId } from '../modules';
 
-export interface TapHit {
-  moduleId: BaseModuleId;
-  part: 'body' | 'margin';
+export type TapHit =
+  | { moduleId: BaseModuleId; part: 'body' | 'margin'; placedId?: undefined }
+  | { placedId: string; part: 'body' | 'margin'; moduleId?: undefined };
+
+/** A tap that picked a placed module (012-3b C.7). */
+export interface PlacedPick {
+  placedId: string;
 }
 
 /** The parts piece's finger box. */
@@ -19,9 +23,11 @@ export interface PieceHit {
 }
 
 /** `hits` nearest first. The nearest body's module, else the nearest margin's, else null; piece hits are skipped. */
-export function pickTap(hits: readonly (TapHit | PieceHit)[]): BaseModuleId | null {
-  const modules = hits.filter((h): h is TapHit => 'moduleId' in h);
-  return (modules.find((h) => h.part === 'body') ?? modules[0])?.moduleId ?? null;
+export function pickTap(hits: readonly (TapHit | PieceHit)[]): BaseModuleId | PlacedPick | null {
+  const modules = hits.filter((h): h is TapHit => !('piece' in h));
+  const hit = modules.find((h) => h.part === 'body') ?? modules[0];
+  if (!hit) return null;
+  return hit.moduleId !== undefined ? hit.moduleId : { placedId: hit.placedId };
 }
 
 /** A finger this close (CSS px) to the piece on screen means the piece. */
@@ -48,7 +54,7 @@ export interface PieceOnScreen {
 export function tapTarget(
   hits: readonly (TapHit | PieceHit)[],
   piece: PieceOnScreen | null,
-): BaseModuleId | 'piece' | 'gone' | null {
+): BaseModuleId | PlacedPick | 'piece' | 'gone' | null {
   if (piece?.live) {
     const nearest = hits[0];
     if (piece.distPx <= PIECE_PICK_PX || (nearest !== undefined && 'piece' in nearest)) return 'piece';

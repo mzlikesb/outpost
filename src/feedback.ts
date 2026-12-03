@@ -21,7 +21,7 @@ export const TOAST_MS = 3000;
 export type RepairOutcome = 'mine' | 'helped' | 'beaten' | 'other';
 
 /** `fault`: a module broke while this tab was open (every `fault` message is live; arrival faults come in the snapshot). */
-export type ToastKind = RepairOutcome | 'fault' | 'taken' | 'got';
+export type ToastKind = RepairOutcome | 'fault' | 'taken' | 'got' | 'note';
 
 export interface Toast {
   kind: ToastKind;
@@ -33,6 +33,8 @@ export interface Toast {
   combo: number;
   /** The repair took a part from the store (`repaired.parts` present). */
   part: boolean;
+  /** The line of a `note` toast (build and demolish answers, 012-3b). */
+  text?: string;
 }
 
 /** Which repair effects to play on the repaired module. */
@@ -83,6 +85,8 @@ export type FeedbackEvent =
   | { type: 'taken'; now: number }
   /** My pick-up put the first part in the store while something is broken (#143): say what to do next. */
   | { type: 'got'; now: number }
+  /** A free-text line (the answer to a build or demolish, 012-3b). */
+  | { type: 'note'; text: string; now: number }
   /** Timer tick; hides an expired toast. */
   | { type: 'tick'; now: number };
 
@@ -95,7 +99,8 @@ export type FeedbackEvent =
  * - got: `부품을 얻었어요 · 고장 난 모듈을 눌러 고쳐요`
  * - fault: `온실이 고장 났어요` (module name + 이/가)
  */
-export function toastText(toast: Pick<Toast, 'kind' | 'moduleId'> & { part?: boolean }): string {
+export function toastText(toast: Pick<Toast, 'kind' | 'moduleId'> & { part?: boolean; text?: string }): string {
+  if (toast.kind === 'note') return toast.text ?? '';
   if (toast.kind === 'got') return '부품을 얻었어요 · 고장 난 모듈을 눌러 고쳐요';
   if (toast.kind === 'taken' || toast.moduleId === null) return '누군가 먼저 주웠어요 · 기지 창고 +1';
   const name = moduleName(toast.moduleId);
@@ -190,6 +195,11 @@ export function reduceFeedback(state: FeedbackState, event: FeedbackEvent): Feed
       return { ...state, toast: { kind: 'taken', moduleId: null, until: event.now + TOAST_MS, combo: 0, part: false } };
     case 'got':
       return { ...state, toast: { kind: 'got', moduleId: null, until: event.now + TOAST_MS, combo: 0, part: false } };
+    case 'note':
+      return {
+        ...state,
+        toast: { kind: 'note', moduleId: null, until: event.now + TOAST_MS, combo: 0, part: false, text: event.text },
+      };
     case 'tick':
       return state.toast && event.now >= state.toast.until ? { ...state, toast: null } : state;
   }

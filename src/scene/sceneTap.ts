@@ -48,7 +48,8 @@ export function actOnTap(target: ReturnType<typeof tapTarget>, clientX: number, 
     // Someone else's pick-up says so; a slot that ended or my own pick-up stays quiet.
     if (pieceTrack.goneBy === 'other') store.pieceTaken(performance.now());
     store.pingNextPiece(Date.now());
-  } else if (target) store.select(target);
+  } else if (target && typeof target === 'object') store.pickPlaced(target.placedId);
+  else if (target) store.select(target);
 }
 
 /**
@@ -59,8 +60,10 @@ export function actOnTap(target: ReturnType<typeof tapTarget>, clientX: number, 
 export function onSceneTap(e: ThreeEvent<MouseEvent>): void {
   e.stopPropagation();
   const hits = e.intersections
-    .map((i) => i.object.userData as Partial<TapHit & PieceHit>)
-    .filter((d): d is TapHit | PieceHit => d.piece === true || (d.moduleId !== undefined && d.part !== undefined));
+    .map((i) => i.object.userData as { piece?: true; moduleId?: string; placedId?: string; part?: string })
+    .filter(
+      (d) => d.piece === true || ((d.moduleId !== undefined || d.placedId !== undefined) && d.part !== undefined),
+    ) as (TapHit | PieceHit)[];
   const { clientX, clientY } = e.nativeEvent;
   const el = e.nativeEvent.target instanceof Element ? e.nativeEvent.target : null;
   const piece = el ? pieceOnScreen(clientX, clientY, el, performance.now()) : null;

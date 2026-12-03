@@ -3,12 +3,13 @@ import type { CameraControls as CameraControlsImpl } from '@react-three/drei';
 import { useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import { Box3, PerspectiveCamera, Vector3 } from 'three';
+import { cellCenter } from '../../shared/build';
 import { useStore } from '../store';
 import { useBuild } from '../ui/buildStore';
 import { useSafeBottom } from '../ui/safeArea';
 import { buildLocks, buildPose } from './buildPose';
 import {
-  focusPose,
+  focusPoseAt,
   nearestAzimuth,
   outwardAzimuth,
   MAX_POLAR,
@@ -34,6 +35,20 @@ export function CameraRig() {
   const lastBuild = useRef(false);
   const savedInput = useRef<{ mouse: object; touches: object } | null>(null);
   const selected = useStore((s) => s.selected);
+  const placedSel = useStore((s) =>
+    s.selectedPlaced === null ? null : (s.sync.base?.placed.find((p) => p.id === s.selectedPlaced) ?? null),
+  );
+  // What the camera frames: a base module, or a placed one at its cell centre (C.6, same as selecting a module).
+  const placedId = placedSel?.id;
+  const placedKind = placedSel?.kind;
+  const placedCx = placedSel?.cx;
+  const placedCz = placedSel?.cz;
+  const focus = useMemo(() => {
+    if (selected !== null) return LAYOUT[selected];
+    if (placedKind === undefined || placedCx === undefined || placedCz === undefined) return null;
+    return { ...cellCenter({ cx: placedCx, cz: placedCz }), focusDistance: LAYOUT[placedKind].focusDistance };
+  }, [selected, placedKind, placedCx, placedCz]);
+  const focusKey = selected ?? placedId ?? null;
   const buildOpen = useBuild((s) => s.state.open);
   // No camera while a ghost is dragged: a second finger must not turn it (C.3).
   const dragging = useBuild((s) => s.state.drag !== null);
@@ -63,10 +78,10 @@ export function CameraRig() {
     const phone = window.matchMedia(PHONE).matches;
     // Animate only when the selection changed; a resize or the first frame jumps.
     const buildChanged = lastBuild.current !== (build !== null);
-    const changed = first.current || lastSelected.current !== selected || buildChanged;
-    const animate = !first.current && (lastSelected.current !== selected || buildChanged);
+    const changed = first.current || lastSelected.current !== focusKey || buildChanged;
+    const animate = !first.current && (lastSelected.current !== focusKey || buildChanged);
     first.current = false;
-    lastSelected.current = selected;
+    lastSelected.current = focusKey;
     lastBuild.current = build !== null;
 
     const cam = c.camera;
@@ -98,7 +113,7 @@ export function CameraRig() {
       void c.dollyTo(build.distance, animate);
       return;
     }
-    if (selected === null) {
+    if (focus === null) {
       const t = OVERVIEW_TARGET;
       // Releasing a selection (or the first frame) goes back to the first screen's direction; a resize
       // while looking around keeps the azimuth the player orbited to. The fit distance depends on it.
@@ -127,8 +142,8 @@ export function CameraRig() {
       );
       return;
     }
-    const l = LAYOUT[selected];
-    const f = focusPose(selected, phone);
+    const l = focus;
+    const f = focusPoseAt(focus, phone);
     void c.setFocalOffset(0, f.offset, 0, animate);
     if (animate) {
       const pref = outwardAzimuth(l.x, l.z, az);
@@ -149,7 +164,7 @@ export function CameraRig() {
       f.target.z,
       false,
     );
-  }, [selected, width, height, fov, build]);
+  }, [focus, focusKey, width, height, fov, build]);
 
   const lock = build ? buildLocks(build) : null;
   return (

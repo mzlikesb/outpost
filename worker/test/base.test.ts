@@ -1097,23 +1097,32 @@ describe('base expansion (plan 012 B)', () => {
     };
   }
 
-  /** Turns building on in this room for the rest of the test (012-1 ships with `BUILD_ENABLED` false). */
-  async function enableBuild(): Promise<void> {
+  /** Turns building off in this room for the rest of the test: a server rolled back below 012-3b (B.9). */
+  async function disableBuild(): Promise<void> {
     await runInDurableObject(stub(), (instance: BaseRoom) => {
-      instance.buildEnabled = true;
+      instance.buildEnabled = false;
     });
   }
 
   const place = (cell: Cell, reqId: string, kind = 'comms') => ({ type: 'place', ...cell, kind, reqId });
 
-  describe('BUILD_ENABLED is off in 012-1 (B.9)', () => {
-    it('the constant is false', () => {
-      expect(BUILD_ENABLED).toBe(false);
+  describe('BUILD_ENABLED (B.9): on from 012-3b, off is the rollback path', () => {
+    it('the constant is true', () => {
+      expect(BUILD_ENABLED).toBe(true);
+    });
+
+    it('a room as it starts builds: no switch is flipped in the test', async () => {
+      const a = await fresh();
+      await seed({ parts: 1 });
+      a.send(place(CELL_A, 'r1'));
+      expect(await a.waitFor(isPlaced)).toMatchObject({ mine: true, parts: 0 });
+      expect((await readState())!.placed).toHaveLength(1);
     });
 
     it('a place is turned away as invalid, to the requester only; the base does not change', async () => {
       const a = await fresh();
       await seed({ parts: 3 });
+      await disableBuild();
       const b = await fresh();
       const before = await readState();
       a.send(place(CELL_A, 'r1'));
@@ -1132,6 +1141,7 @@ describe('base expansion (plan 012 B)', () => {
     it('a demolish of a stored module is turned away as invalid: it stays and no part comes out', async () => {
       const a = await fresh();
       await seed({ parts: 0, placed: [built(CELL_A, 'm0')] });
+      await disableBuild();
       const before = await readState();
       a.send({ type: 'demolish', id: 'm0' });
       expect(await a.waitFor(isBuildRejected)).toEqual({
@@ -1147,6 +1157,7 @@ describe('base expansion (plan 012 B)', () => {
 
     it('place and demolish count against the per-socket limit: 6 in a second, 5 answered', async () => {
       const a = await fresh();
+      await disableBuild();
       for (let i = 0; i < 3; i++) a.send(place(CELL_A, `r${i}`));
       for (let i = 0; i < 3; i++) a.send({ type: 'demolish', id: `m${i}` });
       await quiet();
@@ -1232,7 +1243,6 @@ describe('base expansion (plan 012 B)', () => {
     it('a place builds for everyone: mine on the requester only, one part spent, saved', async () => {
       const a = await fresh();
       await seed({ parts: 3 });
-      await enableBuild();
       const b = await fresh();
       const before = Date.now();
       a.send(place(CELL_A, 'r1'));
@@ -1253,7 +1263,6 @@ describe('base expansion (plan 012 B)', () => {
     it('the same reqId twice builds once and the repeat gets no answer', async () => {
       const a = await fresh();
       await seed({ parts: 3 });
-      await enableBuild();
       a.send(place(CELL_A, 'same'));
       a.send(place(CELL_B, 'same'));
       await a.waitFor(isPlaced);
@@ -1266,7 +1275,6 @@ describe('base expansion (plan 012 B)', () => {
     it('two people on the same cell at once: one builds, the other is told occupied', async () => {
       const a = await fresh();
       await seed({ parts: 5 });
-      await enableBuild();
       const b = await fresh();
       a.send(place(CELL_A, 'ra'));
       b.send(place(CELL_SIDE, 'rb'));
@@ -1286,7 +1294,6 @@ describe('base expansion (plan 012 B)', () => {
     it('one part, two builds at once: one builds, the other is noParts', async () => {
       const a = await fresh();
       await seed({ parts: 1 });
-      await enableBuild();
       const b = await fresh();
       a.send(place(CELL_A, 'ra'));
       b.send(place(CELL_B, 'rb'));
@@ -1301,7 +1308,6 @@ describe('base expansion (plan 012 B)', () => {
     it('the last part, a build and a repair at once: exactly one counts', async () => {
       await withFaults(fault('oxygen'));
       await seed({ parts: 1 });
-      await enableBuild();
       const a = await fresh();
       const b = await fresh();
       a.send(place(CELL_A, 'ra'));
@@ -1324,7 +1330,6 @@ describe('base expansion (plan 012 B)', () => {
         parts: 0,
         placed: [built(CELL_B, 'm1')],
       });
-      await enableBuild();
       a.send(place(CELL_A, 'r1'));
       expect(await a.waitFor(isBuildRejected)).toMatchObject({ reqId: 'r1', reason: 'blackout' });
       a.send({ type: 'demolish', id: 'm1' });
@@ -1335,7 +1340,6 @@ describe('base expansion (plan 012 B)', () => {
     it('a demolish tells everyone and refunds within the cap; refunded 0 when the store is full', async () => {
       const a = await fresh();
       await seed({ parts: 5, placed: [built(CELL_A, 'm0'), built(CELL_B, 'm1')] });
-      await enableBuild();
       const b = await fresh();
       a.send({ type: 'demolish', id: 'm0' });
       const [da, db] = await Promise.all([a.waitFor(isDemolished), b.waitFor(isDemolished)]);
@@ -1347,7 +1351,6 @@ describe('base expansion (plan 012 B)', () => {
     it('two people demolish the same module at once: one counts, one refund, the other is told gone', async () => {
       const a = await fresh();
       await seed({ parts: 2, placed: [built(CELL_A, 'm0')] });
-      await enableBuild();
       const b = await fresh();
       a.send({ type: 'demolish', id: 'm0' });
       b.send({ type: 'demolish', id: 'm0' });
@@ -1363,7 +1366,6 @@ describe('base expansion (plan 012 B)', () => {
 
     it('a base module id is gone, never torn down', async () => {
       const a = await fresh();
-      await enableBuild();
       a.send({ type: 'demolish', id: GENERATOR });
       expect(await a.waitFor(isBuildRejected)).toMatchObject({ id: GENERATOR, reason: 'gone' });
     });
@@ -1373,7 +1375,6 @@ describe('base expansion (plan 012 B)', () => {
       const packing: Cell[] = [];
       for (const c of BUILDABLE_CELLS) if (!packing.some((p) => conflicts(p, c))) packing.push(c);
       await seed({ parts: 5, placed: packing.slice(0, 8).map((c, i) => built(c, `m${i}`)) });
-      await enableBuild();
       a.send(place(packing[8]!, 'r9'));
       await a.waitFor(isPlaced);
       a.send(place(packing[9]!, 'r10'));

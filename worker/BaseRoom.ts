@@ -57,11 +57,11 @@ export const INSTANCE_ID_KEY = 'instanceId';
  */
 export const PARTS_REQUIRED: boolean = true;
 /**
- * Whether players may build and demolish (plan 012 B.9). A code constant, not an env value: off
- * through 012-1 to 012-3a, so the server rules ship dark; 012-3b turns it on in the same commit as
- * the client's drag-to-build. Off, both are rejected `invalid` and nothing changes.
+ * Whether players may build and demolish (plan 012 B.9). A code constant, not an env value: on
+ * from 012-3b together with the client's build and demolish. Off (a rollback below 012-3b), both
+ * are rejected `invalid` and nothing changes, so a stored module cannot be torn down for parts.
  */
-export const BUILD_ENABLED: boolean = false;
+export const BUILD_ENABLED: boolean = true;
 
 /**
  * The single shared base (plan 006). Rules live in `./state`, `./holds`, `./legacy`; this class does
@@ -105,7 +105,7 @@ export class BaseRoom extends DurableObject<Env> {
   /** Per-socket rate limiters. Lost on hibernation, which only gives the socket a fresh budget. */
   private readonly limiters = new WeakMap<WebSocket, (now: number) => boolean>();
   private readonly rng: Rng = { rand: Math.random, newId: () => crypto.randomUUID() };
-  /** `BUILD_ENABLED`. Public so tests can switch building on through `runInDurableObject`. */
+  /** `BUILD_ENABLED`. Public so tests can switch building off through `runInDurableObject`. */
   buildEnabled: boolean = BUILD_ENABLED;
 
   constructor(ctx: DurableObjectState, env: Env) {

@@ -4,6 +4,7 @@
  * Pure reducer; `buildStore.ts` holds it and `BuildUi.tsx` / `scene/BuildGhost.tsx` read it.
  */
 import { MAX_PLACED, isBuildableCell, type BuildKind, type Cell, type PlaceVerdict } from '../../shared/build';
+import { TRAY_RESERVE_PX } from './buildGesture';
 
 /** A ghost on a cell. */
 export interface Ghost {
@@ -98,9 +99,20 @@ export function reduceBuild(state: BuildState, event: BuildEvent): BuildState {
   }
 }
 
-/** The tray's small line (C.1): what one build costs, and how many stand base-wide. */
+/** The tray's small line (C.1): how many modules stand base-wide, in words (#174 playtest). */
 export function trayMeta(placedCount: number): string {
-  return `부품 1 · ${placedCount}/${MAX_PLACED}`;
+  return `지은 모듈 ${placedCount}/${MAX_PLACED}`;
+}
+
+/** Under each tile's name: what one build takes from the store (#174 playtest). */
+export const TILE_COST = '부품 1개';
+
+/**
+ * [건설] shows once the scene has loaded and the first snapshot is in (#174 playtest: it stood alone
+ * over the loading screen), and hides while a ghost is dragged.
+ */
+export function buildToggleShown(input: { loaded: boolean; hasBase: boolean; dragging: boolean }): boolean {
+  return input.loaded && input.hasBase && !input.dragging;
 }
 
 /** The cell the finger-to-ghost line of a new drag points at: the ghost's, so the line hides with it. */
@@ -174,4 +186,18 @@ export function cleanupFor(prev: BuildWatch, next: BuildWatch): 'close' | 'clear
   if (!next.canBuild && prev.canBuild) return 'close';
   if (!next.visible && prev.visible) return 'clear';
   return null;
+}
+
+/** [건설] button: 16 px gutter + 72 px button + 16 px air, so the bottom stack never runs under it. */
+export const TOGGLE_RESERVE_PX = 104;
+/** The one-line slot over the open tray (`.build-slot`: 6 px gap + a pill up to 44 px tall) and air. */
+export const SLOT_LINE_PX = 52;
+
+/**
+ * Extra padding of the bottom stack (C.1, C.5): above the tray and its one-line slot while building is open, clear of the
+ * [건설] button on the right while that is alone on the bottom row.
+ */
+export function stackPad(input: { buildOpen: boolean; toggleShown: boolean }): { bottom: number; right: number } {
+  if (input.buildOpen) return { bottom: TRAY_RESERVE_PX + SLOT_LINE_PX, right: 0 };
+  return { bottom: 0, right: input.toggleShown ? TOGGLE_RESERVE_PX : 0 };
 }
