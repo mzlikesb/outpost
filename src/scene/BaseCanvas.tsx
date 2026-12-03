@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { useStore } from '../store';
 import { MODULES } from '../modules';
 import { AsteroidBelt } from './AsteroidBelt';
+import { BuildGhost } from './BuildGhost';
 import { CameraRig } from './CameraRig';
 import { CameraShake } from './CameraShake';
 import { Ground } from './Ground';
@@ -77,6 +78,7 @@ export function BaseCanvas() {
           ))}
         </LabelPlanProvider>
         <PlacedModules />
+        <BuildGhost />
         <PresenceLights />
         <PartPiece />
         <CameraRig />

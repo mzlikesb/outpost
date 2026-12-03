@@ -1,0 +1,315 @@
+import { describe, expect, it } from 'vitest';
+import { MAX_PLACED } from '../../shared/build';
+import {
+  cleanupFor,
+  dragLineCell,
+  trayMeta,
+  gridShown,
+  initialBuild,
+  reduceBuild,
+  shownGhost,
+  trayNotice,
+  verdictText,
+  type BuildEvent,
+  type BuildState,
+  type BuildWatch,
+} from './build';
+
+const run = (events: BuildEvent[], from: BuildState = initialBuild) => events.reduce(reduceBuild, from);
+const A = { cx: 0, cz: 4 };
+const B = { cx: 2, cz: 4 };
+const OFF = { cx: 0, cz: 0 }; // the generator: not in the table
+
+describe('open and close', () => {
+  it('toggle opens with the first-time hint, once per page', () => {
+    const s = run([{ type: 'toggle' }]);
+    expect(s.open).toBe(true);
+    expect(s.hint).toBe(true);
+    const again = run([{ type: 'toggle' }, { type: 'toggle' }, { type: 'toggle' }]);
+    expect(again.open).toBe(true);
+    expect(again.hint).toBe(false);
+  });
+
+  it('closed, nothing but toggle does anything', () => {
+    for (const e of [
+      { type: 'dragStart', kind: 'comms' },
+      { type: 'regrab' },
+      { type: 'shortTap' },
+      { type: 'aim', cell: A },
+    ] as BuildEvent[]) {
+      expect(reduceBuild(initialBuild, e)).toBe(initialBuild);
+    }
+  });
+
+  it('toggle off and close both forget the drag and the ghost', () => {
+    const placed = run([
+      { type: 'toggle' },
+      { type: 'dragStart', kind: 'comms' },
+      { type: 'aim', cell: A },
+      { type: 'release', outcome: 'drop' },
+    ]);
+    expect(placed.ghost).toEqual({ kind: 'comms', cell: A });
+    for (const e of [{ type: 'toggle' }, { type: 'close' }] as BuildEvent[]) {
+      const s = reduceBuild(placed, e);
+      expect(s.open).toBe(false);
+      expect(s.ghost).toBeNull();
+      expect(s.drag).toBeNull();
+    }
+  });
+
+  it('clear (tab hidden) drops the drag and the ghost but stays open', () => {
+    const s = run([
+      { type: 'toggle' },
+      { type: 'dragStart', kind: 'oxygen' },
+      { type: 'aim', cell: A },
+      { type: 'release', outcome: 'drop' },
+      { type: 'dragStart', kind: 'comms' },
+      { type: 'clear' },
+    ]);
+    expect(s).toMatchObject({ open: true, drag: null, ghost: null });
+  });
+});
+
+describe('new drag (C.3)', () => {
+  const opened = run([{ type: 'toggle' }]);
+
+  it('starting a drag ends the hint and shows the grid', () => {
+    const s = reduceBuild(opened, { type: 'dragStart', kind: 'oxygen' });
+    expect(s.hint).toBe(false);
+    expect(s.drag).toEqual({ mode: 'new', kind: 'oxygen', cell: null });
+    expect(gridShown(s)).toBe(true);
+    expect(gridShown(opened)).toBe(false);
+  });
+
+  it('aims on table cells only; off the table the ghost hides', () => {
+    const s = run(
+      [
+        { type: 'dragStart', kind: 'oxygen' },
+        { type: 'aim', cell: A },
+      ],
+      opened,
+    );
+    expect(shownGhost(s)).toEqual({ kind: 'oxygen', cell: A });
+    const off = reduceBuild(s, { type: 'aim', cell: OFF });
+    expect(off.drag).toEqual({ mode: 'new', kind: 'oxygen', cell: null });
+    expect(shownGhost(off)).toBeNull();
+    expect(shownGhost(reduceBuild(s, { type: 'aim', cell: null }))).toBeNull();
+  });
+
+  it('drop leaves the ghost on the cell', () => {
+    const s = run(
+      [
+        { type: 'dragStart', kind: 'oxygen' },
+        { type: 'aim', cell: A },
+        { type: 'release', outcome: 'drop' },
+      ],
+      opened,
+    );
+    expect(s.drag).toBeNull();
+    expect(s.ghost).toEqual({ kind: 'oxygen', cell: A });
+    expect(gridShown(s)).toBe(false);
+  });
+
+  it('a drop with no aimed cell is a cancel', () => {
+    const s = run(
+      [
+        { type: 'dragStart', kind: 'oxygen' },
+        { type: 'release', outcome: 'drop' },
+      ],
+      opened,
+    );
+    expect(s.ghost).toBeNull();
+    expect(s.drag).toBeNull();
+  });
+
+  it('a new tile hides the resting ghost; dropping replaces it, cancelling brings it back (C.4)', () => {
+    const resting = run(
+      [
+        { type: 'dragStart', kind: 'oxygen' },
+        { type: 'aim', cell: A },
+        { type: 'release', outcome: 'drop' },
+      ],
+      opened,
+    );
+    const dragging = reduceBuild(resting, { type: 'dragStart', kind: 'comms' });
+    expect(shownGhost(dragging)).toBeNull();
+    const replaced = run(
+      [
+        { type: 'aim', cell: B },
+        { type: 'release', outcome: 'drop' },
+      ],
+      dragging,
+    );
+    expect(replaced.ghost).toEqual({ kind: 'comms', cell: B });
+    const back = run(
+      [
+        { type: 'aim', cell: B },
+        { type: 'release', outcome: 'cancel' },
+      ],
+      dragging,
+    );
+    expect(back.ghost).toEqual({ kind: 'oxygen', cell: A });
+    expect(shownGhost(back)).toEqual({ kind: 'oxygen', cell: A });
+  });
+
+  it('a second dragStart while dragging is ignored', () => {
+    const s = reduceBuild(opened, { type: 'dragStart', kind: 'oxygen' });
+    expect(reduceBuild(s, { type: 'dragStart', kind: 'comms' })).toBe(s);
+  });
+});
+
+describe('re-drag of the resting ghost (C.4)', () => {
+  const resting = run([
+    { type: 'toggle' },
+    { type: 'dragStart', kind: 'comms' },
+    { type: 'aim', cell: A },
+    { type: 'release', outcome: 'drop' },
+  ]);
+
+  it('regrab starts on the ghost cell, shows the grid, and the ghost does not jump', () => {
+    const s = reduceBuild(resting, { type: 'regrab' });
+    expect(s.drag).toEqual({ mode: 'move', kind: 'comms', cell: A });
+    expect(shownGhost(s)).toEqual({ kind: 'comms', cell: A });
+    expect(gridShown(s)).toBe(true);
+  });
+
+  it('off the table the ghost keeps the last valid cell', () => {
+    const s = run(
+      [{ type: 'regrab' }, { type: 'aim', cell: B }, { type: 'aim', cell: OFF }, { type: 'aim', cell: null }],
+      resting,
+    );
+    expect(shownGhost(s)).toEqual({ kind: 'comms', cell: B });
+  });
+
+  it('letting go keeps it where it is, whatever the outcome says (no band on a re-drag)', () => {
+    for (const outcome of ['drop', 'cancel'] as const) {
+      const s = run([{ type: 'regrab' }, { type: 'aim', cell: B }, { type: 'release', outcome }], resting);
+      expect(s.ghost).toEqual({ kind: 'comms', cell: B });
+      expect(s.drag).toBeNull();
+    }
+  });
+
+  it('regrab without a resting ghost does nothing', () => {
+    const opened = run([{ type: 'toggle' }]);
+    expect(reduceBuild(opened, { type: 'regrab' })).toBe(opened);
+  });
+
+  it('[취소] discards the ghost', () => {
+    expect(reduceBuild(resting, { type: 'discard' }).ghost).toBeNull();
+  });
+});
+
+describe('short tap hint (R6)', () => {
+  it('a short tap shows the hint, hintDone hides it', () => {
+    const opened = run([{ type: 'toggle' }, { type: 'hintDone' }]);
+    expect(opened.hint).toBe(false);
+    const tapped = reduceBuild(opened, { type: 'shortTap' });
+    expect(tapped.hint).toBe(true);
+    expect(reduceBuild(tapped, { type: 'hintDone' }).hint).toBe(false);
+  });
+});
+
+describe('verdictText (C.3)', () => {
+  it('a line for each red reason, none for ok and invalid', () => {
+    expect(verdictText('ok')).toBeNull();
+    expect(verdictText('invalid')).toBeNull();
+    expect(verdictText('occupied')).toBe('이미 지은 곳이에요');
+    expect(verdictText('full')).toBe('더 지을 자리가 없어요');
+    expect(verdictText('blackout')).toBe('정전 중엔 발전기부터');
+    expect(verdictText('noParts')).toBe('부품을 먼저 주워요');
+  });
+});
+
+describe('trayNotice (C.1)', () => {
+  const base = { parts: 2, placedCount: 3, freeCount: 6, blackout: false };
+  it('nothing when a tile may be dragged', () => {
+    expect(trayNotice(base)).toBeNull();
+  });
+  it('no parts: fetch the piece', () => {
+    expect(trayNotice({ ...base, parts: 0 })).toEqual({ text: '부품을 먼저 주워요', fetch: true });
+    expect(trayNotice({ ...base, parts: 1 })).toBeNull();
+  });
+  it('full at MAX_PLACED, or with no free cell', () => {
+    expect(trayNotice({ ...base, placedCount: MAX_PLACED })).toEqual({ text: '더 지을 자리가 없어요', fetch: false });
+    expect(trayNotice({ ...base, placedCount: MAX_PLACED - 1 })).toBeNull();
+    expect(trayNotice({ ...base, freeCount: 0 })).toEqual({ text: '더 지을 자리가 없어요', fetch: false });
+  });
+  it('blackout, with the demolish tail once something stands', () => {
+    expect(trayNotice({ ...base, blackout: true, placedCount: 0 })).toEqual({
+      text: '정전 중엔 발전기부터',
+      fetch: false,
+    });
+    expect(trayNotice({ ...base, blackout: true, placedCount: 1 })).toEqual({
+      text: '정전 중엔 발전기부터 · 지은 모듈을 철거하면 부품 1개',
+      fetch: false,
+    });
+  });
+  it('order: full before blackout before no parts', () => {
+    expect(trayNotice({ parts: 0, placedCount: MAX_PLACED, freeCount: 0, blackout: true })?.text).toBe(
+      '더 지을 자리가 없어요',
+    );
+    expect(trayNotice({ parts: 0, placedCount: 2, freeCount: 5, blackout: true })?.fetch).toBe(false);
+  });
+});
+
+describe('cleanupFor (C.4 정리)', () => {
+  const calm: BuildWatch = { panel: false, canBuild: true, visible: true };
+  it('nothing changed, nothing to do', () => {
+    expect(cleanupFor(calm, calm)).toBeNull();
+    expect(cleanupFor(calm, { ...calm })).toBeNull();
+  });
+  it('a panel opening closes', () => {
+    expect(cleanupFor(calm, { ...calm, panel: true })).toBe('close');
+    expect(cleanupFor({ ...calm, panel: true }, { ...calm, panel: true })).toBeNull();
+    expect(cleanupFor({ ...calm, panel: true }, calm)).toBeNull();
+  });
+  it('the socket dropping or the protocol mismatching closes', () => {
+    expect(cleanupFor(calm, { ...calm, canBuild: false })).toBe('close');
+    expect(cleanupFor({ ...calm, canBuild: false }, calm)).toBeNull();
+  });
+  it('the tab hiding clears', () => {
+    expect(cleanupFor(calm, { ...calm, visible: false })).toBe('clear');
+    expect(cleanupFor({ ...calm, visible: false }, calm)).toBeNull();
+  });
+  it('close wins when both happen at once', () => {
+    expect(cleanupFor(calm, { panel: false, canBuild: false, visible: false })).toBe('close');
+  });
+});
+
+describe('QA #172 fixes', () => {
+  const opened = run([{ type: 'toggle' }]);
+
+  it('trayMeta shows the cost of one build (1 part), not the store count (C.1)', () => {
+    expect(trayMeta(0)).toBe(`부품 1 · 0/${MAX_PLACED}`);
+    expect(trayMeta(3)).toBe(`부품 1 · 3/${MAX_PLACED}`);
+  });
+
+  it('dragLineCell: the line follows the ghost, so it hides with it off the table (C.3)', () => {
+    const on = run(
+      [
+        { type: 'dragStart', kind: 'oxygen' },
+        { type: 'aim', cell: A },
+      ],
+      opened,
+    );
+    expect(dragLineCell(on)).toEqual(A);
+    expect(dragLineCell(reduceBuild(on, { type: 'aim', cell: OFF }))).toBeNull();
+    expect(dragLineCell(reduceBuild(on, { type: 'aim', cell: null }))).toBeNull();
+    expect(dragLineCell(opened)).toBeNull();
+  });
+
+  it('aiming at the same cell again keeps the same state (no render per pointermove)', () => {
+    const on = run(
+      [
+        { type: 'dragStart', kind: 'oxygen' },
+        { type: 'aim', cell: A },
+      ],
+      opened,
+    );
+    expect(reduceBuild(on, { type: 'aim', cell: { ...A } })).toBe(on);
+    const off = reduceBuild(on, { type: 'aim', cell: OFF });
+    expect(reduceBuild(off, { type: 'aim', cell: null })).toBe(off);
+    const moving = run([{ type: 'release', outcome: 'drop' }, { type: 'regrab' }], on);
+    expect(reduceBuild(moving, { type: 'aim', cell: { ...A } })).toBe(moving);
+  });
+});
