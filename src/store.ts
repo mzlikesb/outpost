@@ -431,6 +431,10 @@ export const useStore = create<Store>((set, get) => ({
       patch.partPing = reducePing(get().partPing, { type: 'cancel' });
       patch.historyOpen = false;
       patch.feedback = reduceFeedback(get().feedback, { type: 'moduleTapped' });
+    } else if (prev.selectedPlaced !== null) {
+      // A tap on empty space (or a panel's close) leaves both kinds of module (#178 Codex).
+      cancelDemolishHold();
+      patch.selectedPlaced = null;
     }
     set(patch);
   },
