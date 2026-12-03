@@ -168,16 +168,23 @@ export const PLACED_OVERVIEW_CELLS = BUILDABLE_CELLS.map((cell) => {
 });
 
 /** A cell this far (world units) behind the base centre, seen from the camera, still counts as a side end. */
-const SIDE_SLACK = 1.5;
+export const SIDE_SLACK = 1.5;
+/** A cell at least this far (world units) towards the camera is on the front row: the ring's inner radius. */
+export const FRONT_ROW_DEPTH = 11;
 
 /**
- * The placed-module points the overview must show from direction `dir` (target to camera): the near
- * row and the left/right ends, i.e. every cell not behind the base centre. Cells on the far side (the
- * solar field) may be cut a little: framing them too pulled the camera back far (#174, 12/3).
+ * The placed-module points the overview must show from direction `dir` (target to camera): every cell
+ * at least `minDepth` towards the camera. Wide screens pass `-SIDE_SLACK` (the near row and the
+ * left/right ends); a portrait phone passes `FRONT_ROW_DEPTH` (the front row only: there the side ends
+ * set the width, and framing them pulled the camera half again as far back, #174 12/3). Cells left out
+ * may be cut a little at the screen edge.
  */
-export function placedOverviewPoints(dir: { x: number; z: number }): { x: number; y: number; z: number }[] {
+export function placedOverviewPoints(
+  dir: { x: number; z: number },
+  minDepth = -SIDE_SLACK,
+): { x: number; y: number; z: number }[] {
   const len = Math.hypot(dir.x, dir.z) || 1;
-  return PLACED_OVERVIEW_CELLS.filter((c) => (c.x * dir.x + c.z * dir.z) / len >= -SIDE_SLACK).flatMap((c) => c.points);
+  return PLACED_OVERVIEW_CELLS.filter((c) => (c.x * dir.x + c.z * dir.z) / len >= minDepth).flatMap((c) => c.points);
 }
 
 /** Room above each module's top for its name tag or fault badge (world units). */

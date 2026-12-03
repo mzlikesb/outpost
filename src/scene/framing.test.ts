@@ -3,6 +3,7 @@ import { fitDistance, overviewFov, project, type FrameSpec } from './framing';
 import { overviewPose } from './cameraPath';
 import {
   FLOOR_RING_POINTS,
+  FRONT_ROW_DEPTH,
   placedOverviewPoints,
   LABEL_POINTS,
   OVERVIEW_BOTTOM_UI,
@@ -86,10 +87,10 @@ describe('portrait overview (plan 008 A.2)', () => {
     };
     return (p: { x: number; y: number; z: number }) => px(s, pose.distance, p);
   }
-  // The base and the built cells' near row and side ends it frames (#174).
+  // The base and, on a portrait phone, the built cells' front row it frames (#174).
   const lowest = (w: number, h: number, az = 0) => {
     const dir = overviewPose(az, overviewFov(w / h), w, h).dir;
-    const pts = [...OVERVIEW_POINTS, ...placedOverviewPoints(dir), ...FLOOR_RING_POINTS];
+    const pts = [...OVERVIEW_POINTS, ...placedOverviewPoints(dir, FRONT_ROW_DEPTH), ...FLOOR_RING_POINTS];
     return Math.max(...pts.map((p) => screen(w, h, az)(p).y));
   };
 
