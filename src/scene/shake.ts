@@ -16,6 +16,8 @@ export const SHAKE_AMPLITUDE = 0.12;
  * camera is on the overview or focused close on one module.
  */
 export const SHAKE_REF_DISTANCE = 23;
+/** A module of mine landing shakes this much of a repair's shake (plan 012 D.1). */
+export const BUILD_SHAKE_GAIN = 0.5;
 /** The scale never goes past this, whatever distance comes in. */
 const MAX_SCALE = 2;
 
@@ -77,10 +79,17 @@ export function shakeOffset(elapsedMs: number, out: Vec3, distance = SHAKE_REF_D
 export class ShakeDriver {
   private readonly applied: Vec3 = { x: 0, y: 0, z: 0 };
   private startedAt = Number.NaN;
+  private gain = 1;
 
-  /** Starts (or restarts) a shake at `now` (ms, same clock as `apply`). */
-  start(now: number): void {
+  /**
+   * Starts (or restarts) a shake at `now` (ms, same clock as `apply`), `gain` of the full offset. A
+   * weaker one never cuts a stronger shake still running (a landing during a repair's shake).
+   */
+  start(now: number, gain = 1): void {
+    const running = !Number.isNaN(this.startedAt) && now - this.startedAt < SHAKE_MS;
+    if (running && gain < this.gain) return;
     this.startedAt = now;
+    this.gain = gain;
   }
 
   undo(pos: Vec3): void {
@@ -101,6 +110,9 @@ export class ShakeDriver {
       return;
     }
     shakeOffset(elapsed, this.applied, distance);
+    this.applied.x *= this.gain;
+    this.applied.y *= this.gain;
+    this.applied.z *= this.gain;
     pos.x += this.applied.x;
     pos.y += this.applied.y;
     pos.z += this.applied.z;

@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { useStore } from '../store';
 import { MODULES } from '../modules';
 import { AsteroidBelt } from './AsteroidBelt';
+import { BuildGhost } from './BuildGhost';
 import { CameraRig } from './CameraRig';
 import { CameraShake } from './CameraShake';
 import { Ground } from './Ground';
@@ -10,6 +11,9 @@ import { OVERVIEW_START } from './layout';
 import { LabelPlanProvider } from './fx/LabelPlanProvider';
 import { Lighting } from './Lighting';
 import { Module } from './Module';
+import { BuildFx } from './BuildFx';
+import { FreshMarks } from './FreshMarks';
+import { PlacedModules } from './PlacedModules';
 import { PartPiece } from './PartPiece';
 import { PresenceLights } from './PresenceLights';
 import { PERF_ENABLED } from './perf';
@@ -75,6 +79,10 @@ export function BaseCanvas() {
             <Module key={m.id} id={m.id} />
           ))}
         </LabelPlanProvider>
+        <PlacedModules />
+        <BuildFx />
+        <FreshMarks />
+        <BuildGhost />
         <PresenceLights />
         <PartPiece />
         <CameraRig />

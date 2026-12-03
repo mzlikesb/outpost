@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RepairEffect, RepairOutcome } from '../feedback';
 import {
+  BUILD_SHAKE_GAIN,
   SHAKE_AMPLITUDE,
   SHAKE_MS,
   SHAKE_REF_DISTANCE,
@@ -212,5 +213,54 @@ describe('ShakeDriver', () => {
     d.undo(pos);
     d.apply(pos, 60);
     expect(len(pos)).toBe(0);
+  });
+});
+
+describe('a weaker shake for my module landing (plan 012 D.1)', () => {
+  it('BUILD_SHAKE_GAIN is under a repair shake', () => {
+    expect(BUILD_SHAKE_GAIN).toBeGreaterThan(0);
+    expect(BUILD_SHAKE_GAIN).toBeLessThan(1);
+  });
+
+  it('start with a gain scales every offset by it, and a later plain start is full again', () => {
+    const full = new ShakeDriver();
+    const soft = new ShakeDriver();
+    full.start(0);
+    soft.start(0, BUILD_SHAKE_GAIN);
+    const a = v();
+    const b = v();
+    full.apply(a, 40);
+    soft.apply(b, 40);
+    expect(len(a)).toBeGreaterThan(0);
+    expect(len(b)).toBeCloseTo(len(a) * BUILD_SHAKE_GAIN, 9);
+    soft.undo(b);
+    soft.start(100);
+    const c = v();
+    soft.apply(c, 140);
+    expect(len(c)).toBeCloseTo(len(a), 9);
+  });
+});
+
+describe('a soft kick during a running shake (QA #176)', () => {
+  it('leaves a stronger running shake alone; once it is over the soft one starts', () => {
+    const plain = new ShakeDriver();
+    const mixed = new ShakeDriver();
+    plain.start(0);
+    mixed.start(0);
+    mixed.start(40, BUILD_SHAKE_GAIN);
+    const a = v();
+    const b = v();
+    plain.apply(a, 80);
+    mixed.apply(b, 80);
+    expect(len(b)).toBeCloseTo(len(a), 9);
+    mixed.undo(b);
+    mixed.start(SHAKE_MS + 100, BUILD_SHAKE_GAIN);
+    const c = v();
+    mixed.apply(c, SHAKE_MS + 140);
+    const ref = new ShakeDriver();
+    ref.start(0, BUILD_SHAKE_GAIN);
+    const d = v();
+    ref.apply(d, 40);
+    expect(len(c)).toBeCloseTo(len(d), 9);
   });
 });

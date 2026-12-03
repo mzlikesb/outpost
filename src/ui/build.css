@@ -1,0 +1,284 @@
+/* Build tray, drag band and chips (plan 012 C). No transitions, so nothing to switch off for reduced motion. Palette as the panels: rgb(24, 27, 33), #e8eaed, cyan #58e0ff. */
+.build-toggle {
+  position: fixed;
+  right: 16px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 2;
+  min-width: 72px;
+  /* As tall as the hint pill on its left (neon #174); the ::after keeps a 44 px finger target (C.8). */
+  height: 37px;
+  padding: 0 16px;
+  border: 1.5px solid #8fd3e3;
+  border-radius: 999px;
+  background: rgba(16, 18, 22, 0.9);
+  color: #8fd3e3;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.build-toggle::after {
+  content: '';
+  position: absolute;
+  inset: -4px -2px;
+}
+
+/* Open: it reads as closing the tray (`닫기`), not as a bright call to act (neon #174). */
+.build-toggle.is-on {
+  /* As tall as the open tray beside it, no step above (neon #176). */
+  height: 80px;
+  border-radius: 12px;
+  border-color: rgba(232, 234, 237, 0.45);
+  color: #e8eaed;
+}
+
+/* A panel takes the bottom row on a phone (the CameraRig breakpoint): [건설] steps aside until it closes. */
+@media (max-width: 600px) {
+  .build-toggle.has-panel {
+    display: none;
+  }
+}
+
+.build-toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Right next to [건설]; at most 80 px tall with its 12 px gutter = TRAY_RESERVE_PX (92). */
+.build-tray {
+  position: fixed;
+  right: 96px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(360px, calc(100% - 112px));
+  height: 80px;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgb(24, 27, 33);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Folded into the cancel band: kept mounted so the finger's pointer capture stays on its tile. */
+.build-tray.is-dragging {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.build-meta {
+  flex: none;
+  width: 64px;
+  /* Readable on the dark tray (neon #176); `지은 모듈` over `0/9` when it does not fit one line. */
+  color: #d5dae0;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.build-tile {
+  flex: 1;
+  min-width: 0;
+  height: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  border: 1px solid rgba(88, 224, 255, 0.35);
+  border-radius: 10px;
+  background: transparent;
+  color: #58e0ff;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.build-tile span {
+  color: #e8eaed;
+}
+
+.build-tile .build-cost {
+  color: #aeb4bd;
+  font-size: 11px;
+}
+
+/* Muted but legible: about 6:1 on the tray, not a 40% fade (neon #174). */
+.build-tile:disabled {
+  border-color: rgba(232, 234, 237, 0.16);
+  color: #9aa1ab;
+  cursor: default;
+}
+
+.build-tile:disabled span {
+  color: #9aa1ab;
+}
+
+.build-slot {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(12px + 80px + 6px + env(safe-area-inset-bottom));
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.build-pill {
+  max-width: calc(100% - 32px);
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(16, 18, 22, 0.94);
+  color: #e8eaed;
+  font: inherit;
+  font-size: 13px;
+  pointer-events: auto;
+}
+
+button.build-pill {
+  min-height: 44px;
+  color: #58e0ff;
+  cursor: pointer;
+}
+
+.build-band {
+  position: fixed;
+  left: 0;
+  right: 0;
+  /* Opaque and over the bottom stack: the fault hint under it must not read through. */
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(24, 27, 33);
+  color: #aeb4bd;
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.build-band.is-hot {
+  background: rgb(74, 40, 44);
+  color: #ff7a7a;
+}
+
+.build-reason {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(56px + 10px + env(safe-area-inset-bottom));
+  z-index: 2;
+  text-align: center;
+  color: #ff7a7a;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.build-line {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.build-line line {
+  stroke: #58e0ff;
+  stroke-width: 2;
+  stroke-dasharray: 4 4;
+  opacity: 0.8;
+}
+
+/* The scene moves it with `transform` (it follows the ghost as the camera turns). */
+.build-chips {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  transform: translate(-200px, -200px);
+  pointer-events: none;
+}
+
+.build-chip {
+  padding: 0;
+  border: 1.5px solid #58e0ff;
+  border-radius: 12px;
+  background: rgba(16, 18, 22, 0.9);
+  color: #58e0ff;
+  font: inherit;
+  font-weight: 600;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.build-chip.is-primary {
+  background: #58e0ff;
+  color: #10161a;
+}
+
+.build-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* A cancelled drag: the tile bounces back into the tray. */
+.build-tile.is-spring {
+  animation: build-spring 250ms ease-out;
+}
+
+@keyframes build-spring {
+  0% {
+    transform: translateY(-22px) scale(1.12);
+  }
+  60% {
+    transform: translateY(3px) scale(0.97);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .build-tile.is-spring {
+    animation: none;
+  }
+}
+
+/* The one-time nudge (#174 playtest 2): a few pulses of the border and glow, then still. */
+.build-toggle.is-nudge {
+  animation: build-nudge 0.8s ease-in-out 3;
+}
+
+@keyframes build-nudge {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(143, 211, 227, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(143, 211, 227, 0.45);
+    border-color: #d6f4fb;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .build-toggle.is-nudge {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(143, 211, 227, 0.45);
+  }
+}

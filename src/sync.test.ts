@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import type { FaultMessage, PartsMessage, RepairedMessage, ServerMessage, SnapshotMessage } from '../shared/protocol';
+import type { PlacedModule } from '../shared/build';
+import type {
+  BuildRejectedMessage,
+  DemolishedMessage,
+  FaultMessage,
+  PartsMessage,
+  PlacedMessage,
+  RepairedMessage,
+  ServerMessage,
+  SnapshotMessage,
+} from '../shared/protocol';
 import {
   applyRestSnapshot,
   applyServerMessage,
+  canBuild,
+  canDemolish,
   canRepair,
   initialSync,
   markIncompatible,
@@ -18,7 +30,7 @@ const comms = { id: 'c1', moduleId: 'comms', createdAt: T - 7000 } as const;
 function snapshot(overrides: Partial<SnapshotMessage> = {}): SnapshotMessage {
   return {
     type: 'snapshot',
-    protocol: 3,
+    protocol: 4,
     version: 5,
     faults: [oxy],
     repairs: 2,
@@ -32,6 +44,7 @@ function snapshot(overrides: Partial<SnapshotMessage> = {}): SnapshotMessage {
     serverNow: T,
     parts: 0,
     lastPartSlot: -1,
+    placed: [],
     ...overrides,
   };
 }
@@ -77,6 +90,7 @@ describe('snapshot', () => {
       lastRepair: null,
       parts: 0,
       lastPartSlot: -1,
+      placed: [],
     });
     expect(s.presence).toBe(2);
     expect(s.wsSynced).toBe(true);
@@ -296,5 +310,171 @@ describe('the parts store (plan 009 B)', () => {
   it('repairRejected leaves the mirrored base alone (009-1 QA suggestion 4)', () => {
     const s0 = run([snapshot()]);
     expect(applyServerMessage(s0, { type: 'repairRejected', faultId: 'f1', reason: 'noParts' }, T)).toBe(s0);
+  });
+});
+
+describe('placed modules (plan 012 B.6, 012-2)', () => {
+  const mod = (id: string, cx: number, cz: number, kind: PlacedModule['kind'] = 'comms'): PlacedModule => ({
+    id,
+    kind,
+    cx,
+    cz,
+    placedAt: T - 1000,
+    reqId: `r${id}`,
+  });
+  const a = mod('a', 0, 4);
+  const b = mod('b', -4, 0, 'oxygen');
+  const c = mod('c', 2, -4);
+  const placed = (module: PlacedModule, overrides: Partial<PlacedMessage> = {}): PlacedMessage => ({
+    type: 'placed',
+    version: 6,
+    module,
+    parts: 1,
+    mine: false,
+    serverNow: T + 5000,
+    ...overrides,
+  });
+  const demolished = (id: string, overrides: Partial<DemolishedMessage> = {}): DemolishedMessage => ({
+    type: 'demolished',
+    version: 6,
+    id,
+    parts: 3,
+    refunded: 1,
+    mine: false,
+    serverNow: T + 5000,
+    ...overrides,
+  });
+
+  it('a snapshot brings the list in server order', () => {
+    expect(run([snapshot({ placed: [b, a] })]).base?.placed).toEqual([b, a]);
+  });
+
+  it('a newer snapshot replaces the list (not merged)', () => {
+    const s = run([snapshot({ placed: [a, b] }), snapshot({ version: 7, placed: [c] })]);
+    expect(s.base?.placed).toEqual([c]);
+  });
+
+  it('an empty snapshot list clears it', () => {
+    expect(run([snapshot({ placed: [a] }), snapshot({ version: 7, placed: [] })]).base?.placed).toEqual([]);
+  });
+
+  it('a stale snapshot of the same base keeps the list', () => {
+    const s0 = run([snapshot({ version: 9, placed: [a] })]);
+    expect(applyServerMessage(s0, snapshot({ version: 8, placed: [] }), T)).toBe(s0);
+  });
+
+  it('placed appends at the end and takes the store, the version and the clock offset', () => {
+    const s0 = run([snapshot({ placed: [b], parts: 2 })]);
+    const s = applyServerMessage(s0, placed(a), T + 4000);
+    expect(s.base?.placed).toEqual([b, a]);
+    expect(s.base).toMatchObject({ parts: 1, version: 6 });
+    expect(s.clockOffsetMs).toBe(1000);
+  });
+
+  it('placed keeps arrival order over several messages', () => {
+    const s = run([
+      snapshot({ placed: [] }),
+      placed(c, { version: 6 }),
+      placed(a, { version: 7 }),
+      placed(b, { version: 8 }),
+    ]);
+    expect(s.base?.placed.map((m) => m.id)).toEqual(['c', 'a', 'b']);
+    expect(s.base?.version).toBe(8);
+  });
+
+  it('a duplicate placed (an id already in the list) changes nothing', () => {
+    const s0 = run([snapshot({ placed: [a], version: 6 })]);
+    expect(applyServerMessage(s0, placed(a, { version: 6 }), T)).toBe(s0);
+    // Also after it was applied live.
+    const s1 = applyServerMessage(run([snapshot()]), placed(a), T);
+    expect(applyServerMessage(s1, placed(a), T)).toBe(s1);
+    expect(s1.base?.placed).toEqual([a]);
+  });
+
+  it('a stale placed changes nothing, and none before any base', () => {
+    const s0 = run([snapshot({ version: 9 })]);
+    expect(applyServerMessage(s0, placed(a, { version: 8 }), T)).toBe(s0);
+    expect(applyServerMessage(initialSync, placed(a), T)).toBe(initialSync);
+  });
+
+  it('demolished removes that id, keeps the order of the rest, and takes the store, the version and the offset', () => {
+    const s0 = run([snapshot({ placed: [a, b, c], parts: 2 })]);
+    const s = applyServerMessage(s0, demolished('b'), T + 4000);
+    expect(s.base?.placed).toEqual([a, c]);
+    expect(s.base).toMatchObject({ parts: 3, version: 6 });
+    expect(s.clockOffsetMs).toBe(1000);
+  });
+
+  it('demolished of an id not in the list (already gone) changes nothing', () => {
+    const s0 = run([snapshot({ placed: [a] })]);
+    expect(applyServerMessage(s0, demolished('zz'), T)).toBe(s0);
+    const s1 = applyServerMessage(s0, demolished('a'), T);
+    expect(applyServerMessage(s1, demolished('a'), T)).toBe(s1);
+  });
+
+  it('a stale demolished changes nothing, and none before any base', () => {
+    const s0 = run([snapshot({ version: 9, placed: [a] })]);
+    expect(applyServerMessage(s0, demolished('a', { version: 8 }), T)).toBe(s0);
+    expect(applyServerMessage(initialSync, demolished('a'), T)).toBe(initialSync);
+  });
+
+  it('the list is a new array only when it changes (stable for selectors)', () => {
+    const s0 = run([snapshot({ placed: [a] })]);
+    const s = applyServerMessage(s0, { type: 'parts', version: 6, count: 2, slot: 1, mine: false, serverNow: T }, T);
+    expect(s.base?.placed).toBe(s0.base?.placed);
+    const f = applyServerMessage(s0, { type: 'fault', version: 7, fault: comms, blackoutStart: null }, T);
+    expect(f.base?.placed).toBe(s0.base?.placed);
+  });
+
+  it('buildRejected leaves the mirrored base alone', () => {
+    const s0 = run([snapshot({ placed: [a] })]);
+    const rej: BuildRejectedMessage = { type: 'buildRejected', reqId: 'r1', id: null, reason: 'invalid' };
+    expect(applyServerMessage(s0, rej, T)).toBe(s0);
+  });
+
+  it('a REST snapshot brings the list too', () => {
+    expect(applyRestSnapshot(initialSync, snapshot({ placed: [a] }), T).base?.placed).toEqual([a]);
+  });
+});
+
+describe('canBuild and canDemolish (plan 012 B.10)', () => {
+  const a: PlacedModule = { id: 'a', kind: 'comms', cx: 0, cz: 4, placedAt: T, reqId: 'ra' };
+  const synced = run([snapshot({ placed: [a], parts: 0 })]);
+
+  it('are true with an open socket, a WS snapshot and a compatible protocol', () => {
+    expect(canBuild(synced, 'open')).toBe(true);
+    expect(canDemolish(synced, 'open', 'a')).toBe(true);
+  });
+
+  it('are false while connecting or reconnecting', () => {
+    for (const status of ['connecting', 'reconnecting'] as const) {
+      expect(canBuild(synced, status)).toBe(false);
+      expect(canDemolish(synced, status, 'a')).toBe(false);
+    }
+  });
+
+  it('are false before any WS snapshot (REST only)', () => {
+    const rest = applyRestSnapshot(initialSync, snapshot({ placed: [a] }), T);
+    expect(canBuild(rest, 'open')).toBe(false);
+    expect(canDemolish(rest, 'open', 'a')).toBe(false);
+    expect(canBuild(initialSync, 'open')).toBe(false);
+  });
+
+  it('are false once the protocol is incompatible (update banner), even with an open socket', () => {
+    const locked = markIncompatible(synced);
+    expect(canBuild(locked, 'open')).toBe(false);
+    expect(canDemolish(locked, 'open', 'a')).toBe(false);
+  });
+
+  it('canDemolish needs that module in the list (a base module id or a gone one is false)', () => {
+    expect(canDemolish(synced, 'open', 'zz')).toBe(false);
+    expect(canDemolish(synced, 'open', 'generator')).toBe(false);
+  });
+
+  it('do not look at the store or a blackout: those are the verdict, not the lock', () => {
+    // parts 0 above; a blackout too.
+    const dark = run([snapshot({ placed: [a], parts: 0, blackout: { id: 'b1', startedAt: T - 5 } })]);
+    expect(canBuild(dark, 'open')).toBe(true);
+    expect(canDemolish(dark, 'open', 'a')).toBe(true);
   });
 });

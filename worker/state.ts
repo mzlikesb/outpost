@@ -24,6 +24,8 @@ import {
   type ModuleId,
   type SnapshotMessage,
 } from '../shared/protocol';
+import { placeVerdict, sanitizePlaced } from '../shared/build';
+import type { BuildKind, PlaceRejectReason, PlacedModule } from '../shared/build';
 import { PARTS_CAP, PART_EARLY_MS, PART_SLOT_MS, clampParts, partSlot } from '../shared/parts';
 
 /** Next-fault delay is drawn from [REFAULT_MIN_MS, REFAULT_MAX_MS]. */
@@ -78,6 +80,11 @@ export interface BaseState {
   parts: number;
   /** Slot of the last piece collected; -1 before the first. A slot is collected at most once. */
   lastPartSlot: number;
+  /**
+   * Modules players built, in build order, at most `MAX_PLACED`, none overlapping (plan 012 B.1).
+   * Outside the fault rules: never broken, never counted for a blackout.
+   */
+  placed: PlacedModule[];
 }
 
 /**
@@ -96,6 +103,34 @@ export function withPartDefaults(stored: BaseState, now: number): BaseState {
   const lastPartSlot = Math.min(slot, partSlot(now) + 1);
   if (parts === raw.parts && lastPartSlot === raw.lastPartSlot) return stored;
   return { ...stored, parts, lastPartSlot };
+}
+
+/**
+ * A stored `base:v2` from before plan 012 has no `placed`: read it as [] (plan 012 B.1). A list is
+ * checked by `sanitizePlaced` (malformed, repeated-id, overlapping and over-the-cap entries are
+ * dropped; their parts are not refunded). Only on read; whoever saves next writes the cleaned list.
+ * Returns `stored` itself when `placed` is an array and `sanitizePlaced` drops nothing from it.
+ */
+export function withPlacedDefaults(stored: BaseState): BaseState {
+  const raw: unknown = (stored as Partial<BaseState>).placed;
+  const clean = sanitizePlaced(raw);
+  if (Array.isArray(raw) && clean.length === raw.length && clean.every((m, i) => sameModule(m, raw[i]))) {
+    return stored;
+  }
+  return { ...stored, placed: clean };
+}
+
+function sameModule(a: PlacedModule, b: unknown): boolean {
+  const o = b as Record<string, unknown>;
+  return (
+    Object.keys(o).length === 6 &&
+    a.id === o.id &&
+    a.kind === o.kind &&
+    a.cx === o.cx &&
+    a.cz === o.cz &&
+    a.placedAt === o.placedAt &&
+    a.reqId === o.reqId
+  );
 }
 
 /** What plans 003-005 stored under the old key `base`. Read once for migration, never written. */
@@ -137,6 +172,7 @@ export function initialState(instanceId: string, now: number, rng: Rng): BaseSta
     lastRepair: null,
     parts: 0,
     lastPartSlot: -1,
+    placed: [],
   };
 }
 
@@ -162,6 +198,7 @@ export function migrateLegacy(legacy: LegacyState, now: number, rng: Rng): BaseS
     lastRepair: null,
     parts: 0,
     lastPartSlot: -1,
+    placed: [],
   };
 }
 
@@ -317,6 +354,84 @@ export function collect(state: BaseState, slot: number, now: number): BaseState 
   };
 }
 
+/** Whether building and tearing down are on (plan 012 B.9). `BaseRoom` passes its code constant `BUILD_ENABLED`. */
+export interface BuildOptions {
+  buildEnabled: boolean;
+}
+
+export type PlaceResult =
+  | { kind: 'placed'; state: BaseState; module: PlacedModule }
+  /** A module with this `reqId` already stands: nothing changes and nothing is sent. */
+  | { kind: 'duplicate' }
+  | { kind: 'rejected'; reason: PlaceRejectReason };
+
+/**
+ * A `place` (plan 012 B.4, B.9). In order:
+ * - `buildEnabled` false: rejected `invalid` (before anything else).
+ * - A module with the same `reqId` in `placed`: `duplicate`.
+ * - `placeVerdict(placed, parts, blackout !== null, cell, kind)` not `ok`: rejected with it.
+ * - Otherwise one new state: `parts - 1`, the module `{ id: rng.newId(), kind, cx, cz,
+ *   placedAt: now, reqId }` appended, `version + 1`, `lastSavedAt = now`. Nothing else changes.
+ * A rejection or duplicate leaves `state` untouched.
+ */
+export function place(
+  state: BaseState,
+  req: { cx: number; cz: number; kind: BuildKind; reqId: string },
+  now: number,
+  rng: Rng,
+  opts: BuildOptions,
+): PlaceResult {
+  if (!opts.buildEnabled) return { kind: 'rejected', reason: 'invalid' };
+  if (state.placed.some((m) => m.reqId === req.reqId)) return { kind: 'duplicate' };
+  const verdict = placeVerdict(state.placed, state.parts, state.blackout !== null, req, req.kind);
+  if (verdict !== 'ok') return { kind: 'rejected', reason: verdict };
+  const module: PlacedModule = {
+    id: rng.newId(),
+    kind: req.kind,
+    cx: req.cx,
+    cz: req.cz,
+    placedAt: now,
+    reqId: req.reqId,
+  };
+  return {
+    kind: 'placed',
+    module,
+    state: {
+      ...state,
+      parts: state.parts - 1,
+      placed: [...state.placed, module],
+      version: state.version + 1,
+      lastSavedAt: now,
+    },
+  };
+}
+
+export type DemolishResult =
+  { kind: 'demolished'; state: BaseState; refunded: 0 | 1 } | { kind: 'rejected'; reason: 'gone' | 'invalid' };
+
+/**
+ * A `demolish` (plan 012 B.5, B.9). `buildEnabled` false: rejected `invalid`. `id` not in `placed`
+ * (already torn down, or a base module): rejected `gone`. Otherwise the entry is removed,
+ * `parts = min(PARTS_CAP, parts + 1)`, `refunded` = what was actually added, `version + 1`,
+ * `lastSavedAt = now`. Allowed during a blackout. A rejection leaves `state` untouched.
+ */
+export function demolish(state: BaseState, id: string, now: number, opts: BuildOptions): DemolishResult {
+  if (!opts.buildEnabled) return { kind: 'rejected', reason: 'invalid' };
+  if (!state.placed.some((m) => m.id === id)) return { kind: 'rejected', reason: 'gone' };
+  const parts = Math.min(PARTS_CAP, state.parts + 1);
+  return {
+    kind: 'demolished',
+    refunded: parts - state.parts === 1 ? 1 : 0,
+    state: {
+      ...state,
+      parts,
+      placed: state.placed.filter((m) => m.id !== id),
+      version: state.version + 1,
+      lastSavedAt: now,
+    },
+  };
+}
+
 /**
  * When the alarm fires: `injectFault` only if someone is connected, `nextFaultAt` is not null and
  * has passed. An early alarm (for a hold expiry) or a retried alarm after the cap does nothing here.
@@ -433,6 +548,7 @@ export function toSnapshot(state: BaseState, presence: number, serverNow: number
     serverNow,
     parts: state.parts,
     lastPartSlot: state.lastPartSlot,
+    placed: state.placed,
   };
 }
 

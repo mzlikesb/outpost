@@ -224,3 +224,17 @@
   pointer-events: auto;
   cursor: pointer;
 }
+
+/* `새로` over a module built while this tab was away (012 D.3): small, centred over its top. */
+.fx-new {
+  transform: translate(-50%, -100%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 18, 22, 0.92);
+  border: 1px solid #8fd3e3;
+  color: #8fd3e3;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}

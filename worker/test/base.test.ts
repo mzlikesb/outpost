@@ -1,16 +1,21 @@
 import { env, exports } from 'cloudflare:workers';
 import { reset, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
+import { BUILDABLE_CELLS, conflicts, type Cell, type PlacedModule } from '../../shared/build';
 import {
   GENERATOR,
   UPDATE_REQUIRED_CODE,
   UPDATE_REQUIRED_REASON,
+  isIncompatibleSnapshot,
   parseServerMessage,
   type ActivityMessage,
+  type BuildRejectedMessage,
+  type DemolishedMessage,
   type Fault,
   type FaultMessage,
   type HistoryResponse,
   type PartsMessage,
+  type PlacedMessage,
   type RepairRejectedMessage,
   type RepairedMessage,
   type ServerMessage,
@@ -18,7 +23,8 @@ import {
 } from '../../shared/protocol';
 import { PARTS_CAP, partSlot } from '../../shared/parts';
 import { PRE009_STORED } from '../../shared/testdata/pre009';
-import { LEGACY_STATE_KEY, PARTS_REQUIRED, STATE_KEY } from '../BaseRoom';
+import { PRE012_STORED } from '../../shared/testdata/pre012';
+import { BUILD_ENABLED, LEGACY_STATE_KEY, PARTS_REQUIRED, STATE_KEY, type BaseRoom } from '../BaseRoom';
 import { FIRST_FAULT_WAIT_MS, MIN_UNATTENDED_MS, type BaseState, type LegacyState } from '../state';
 
 const TIMEOUT_MS = 2000;
@@ -27,7 +33,7 @@ const QUIET_MS = 200;
 
 const open = new Set<Client | RawClient>();
 
-/** A test client of this build (`/ws?protocol=3`) that keeps every server message it receives. */
+/** A test client of this build (`/ws?protocol=4`) that keeps every server message it receives. */
 class Client {
   readonly messages: ServerMessage[] = [];
   /** Frames this build's parser rejected. A correct server sends none. */
@@ -51,7 +57,7 @@ class Client {
     });
   }
 
-  static async connect(path = '/ws?protocol=3'): Promise<Client> {
+  static async connect(path = '/ws?protocol=4'): Promise<Client> {
     const client = new Client(await upgrade(path));
     open.add(client);
     return client;
@@ -73,6 +79,7 @@ class Client {
     let version = -1;
     for (const m of this.messages) {
       if (m.type === 'presence' || m.type === 'activity' || m.type === 'repairRejected') continue;
+      if (m.type === 'buildRejected') continue;
       if (m.version < version) continue;
       version = m.version;
       if (m.type === 'snapshot') faults = m.faults;
@@ -182,6 +189,9 @@ const isFault = (m: ServerMessage): m is FaultMessage => m.type === 'fault';
 const isActivity = (m: ServerMessage): m is ActivityMessage => m.type === 'activity';
 const isParts = (m: ServerMessage): m is PartsMessage => m.type === 'parts';
 const isRejected = (m: ServerMessage): m is RepairRejectedMessage => m.type === 'repairRejected';
+const isPlaced = (m: ServerMessage): m is PlacedMessage => m.type === 'placed';
+const isDemolished = (m: ServerMessage): m is DemolishedMessage => m.type === 'demolished';
+const isBuildRejected = (m: ServerMessage): m is BuildRejectedMessage => m.type === 'buildRejected';
 const presenceIs = (n: number) => (m: ServerMessage) => m.type === 'presence' && m.count === n;
 const quiet = () => new Promise((r) => setTimeout(r, QUIET_MS));
 
@@ -259,13 +269,13 @@ afterEach(async () => {
   await reset();
 });
 
-describe('connecting (protocol 3)', () => {
-  it('sends a protocol-3 snapshot first, with the server time', async () => {
+describe('connecting (protocol 4)', () => {
+  it('sends a protocol-4 snapshot first, with the server time', async () => {
     const before = Date.now();
     const a = await Client.connect();
     const snap = await a.waitFor(isSnapshot);
     expect(a.messages[0]).toBe(snap);
-    expect(snap.protocol).toBe(3);
+    expect(snap.protocol).toBe(4);
     expect(snap.presence).toBe(1);
     expect(snap.repairs).toBe(0);
     expect(snap.instanceId).toMatch(/^[0-9a-f-]{36}$/);
@@ -807,13 +817,29 @@ describe('tabs of other builds (plan 009 A.10, R2)', () => {
     expect((await fetchBase()).presence).toBe(1);
   });
 
-  it('a protocol-2 tab gets a protocol-3 snapshot, which its parser reads as incompatible (banner)', async () => {
+  it('a protocol-2 tab gets a protocol-4 snapshot, which its parser reads as incompatible (banner)', async () => {
     const old = await RawClient.connect('/ws?protocol=2');
     await old.waitFor(() => old.frames.length > 0);
     const first = JSON.parse(old.frames[0]!) as Record<string, unknown>;
-    expect(first).toMatchObject({ type: 'snapshot', protocol: 3 });
+    expect(first).toMatchObject({ type: 'snapshot', protocol: 4 });
     // The 009-1 parser accepts only `protocol: 2` (`shared/protocol.ts` at e438b2a).
     expect(first.protocol).not.toBe(2);
+  });
+
+  it('(012 B.10) a protocol-3 tab stays open and gets a protocol-4 snapshot its parser reads as incompatible', async () => {
+    const a = await fresh();
+    const mark = a.messages.length;
+    const old = await RawClient.connect('/ws?protocol=3');
+    await old.waitFor(() => old.frames.length > 0);
+    const first = old.frames[0]!;
+    expect(JSON.parse(first)).toMatchObject({ type: 'snapshot', protocol: 4 });
+    // A protocol-3 build (012-1) checks the snapshot against 3: banner, repairs and building locked.
+    expect(isIncompatibleSnapshot(first, 3)).toBe(true);
+    expect(isIncompatibleSnapshot(first)).toBe(false);
+    await quiet();
+    expect(old.closed).toBeNull();
+    // It is a tab like any other: counted in presence.
+    expect(a.messages.slice(mark).some((m) => m.type === 'presence' && m.count === 2)).toBe(true);
   });
 });
 
@@ -993,7 +1019,7 @@ describe('the parts store (plan 009 A)', () => {
 describe('REST: pure reads', () => {
   it('GET /api/base works before anyone connected and creates nothing', async () => {
     const snap = await fetchBase();
-    expect(snap.protocol).toBe(3);
+    expect(snap.protocol).toBe(4);
     expect(snap.presence).toBe(0);
     expect(snap.faults).toEqual([]);
     expect(await getAlarm()).toBeNull();
@@ -1051,5 +1077,309 @@ describe('self-heal (one alarm rule)', () => {
     await b.waitFor(isSnapshot);
     await quiet();
     expect(await getAlarm()).toBe((await readState())!.nextFaultAt);
+  });
+});
+
+describe('base expansion (plan 012 B)', () => {
+  const CELL_A: Cell = { cx: 0, cz: 4 };
+  const CELL_SIDE: Cell = { cx: 1, cz: 4 };
+  const CELL_B: Cell = { cx: 2, cz: 4 };
+
+  function built(cell: Cell, id: string, overrides: Partial<PlacedModule> = {}): PlacedModule {
+    return {
+      id,
+      kind: 'oxygen',
+      cx: cell.cx,
+      cz: cell.cz,
+      placedAt: Date.now() - 60_000,
+      reqId: `q${id}`,
+      ...overrides,
+    };
+  }
+
+  /** Turns building off in this room for the rest of the test: a server rolled back below 012-3b (B.9). */
+  async function disableBuild(): Promise<void> {
+    await runInDurableObject(stub(), (instance: BaseRoom) => {
+      instance.buildEnabled = false;
+    });
+  }
+
+  const place = (cell: Cell, reqId: string, kind = 'comms') => ({ type: 'place', ...cell, kind, reqId });
+
+  describe('BUILD_ENABLED (B.9): on from 012-3b, off is the rollback path', () => {
+    it('the constant is true', () => {
+      expect(BUILD_ENABLED).toBe(true);
+    });
+
+    it('a room as it starts builds: no switch is flipped in the test', async () => {
+      const a = await fresh();
+      await seed({ parts: 1 });
+      a.send(place(CELL_A, 'r1'));
+      expect(await a.waitFor(isPlaced)).toMatchObject({ mine: true, parts: 0 });
+      expect((await readState())!.placed).toHaveLength(1);
+    });
+
+    it('a place is turned away as invalid, to the requester only; the base does not change', async () => {
+      const a = await fresh();
+      await seed({ parts: 3 });
+      await disableBuild();
+      const b = await fresh();
+      const before = await readState();
+      a.send(place(CELL_A, 'r1'));
+      expect(await a.waitFor(isBuildRejected)).toEqual({
+        type: 'buildRejected',
+        reqId: 'r1',
+        id: null,
+        reason: 'invalid',
+      });
+      await quiet();
+      expect(b.messages.filter(isBuildRejected)).toEqual([]);
+      expect([...a.messages, ...b.messages].filter(isPlaced)).toEqual([]);
+      expect(await readState()).toEqual(before);
+    });
+
+    it('a demolish of a stored module is turned away as invalid: it stays and no part comes out', async () => {
+      const a = await fresh();
+      await seed({ parts: 0, placed: [built(CELL_A, 'm0')] });
+      await disableBuild();
+      const before = await readState();
+      a.send({ type: 'demolish', id: 'm0' });
+      expect(await a.waitFor(isBuildRejected)).toEqual({
+        type: 'buildRejected',
+        reqId: null,
+        id: 'm0',
+        reason: 'invalid',
+      });
+      await quiet();
+      expect(a.messages.filter(isDemolished)).toEqual([]);
+      expect(await readState()).toEqual(before);
+    });
+
+    it('place and demolish count against the per-socket limit: 6 in a second, 5 answered', async () => {
+      const a = await fresh();
+      await disableBuild();
+      for (let i = 0; i < 3; i++) a.send(place(CELL_A, `r${i}`));
+      for (let i = 0; i < 3; i++) a.send({ type: 'demolish', id: `m${i}` });
+      await quiet();
+      expect(a.messages.filter(isBuildRejected)).toHaveLength(5);
+    });
+
+    it('malformed place and demolish are ignored without dropping the socket', async () => {
+      const a = await fresh();
+      a.send({ type: 'place', cx: 0.5, cz: 4, kind: 'comms', reqId: 'r1' });
+      a.send({ type: 'place', cx: 0, cz: 4, kind: 'generator', reqId: 'r1' });
+      a.send({ type: 'place', cx: 0, cz: 4, kind: 'comms', reqId: 'bad-id' });
+      a.send({ type: 'demolish', id: '' });
+      await quiet();
+      expect(a.messages.filter(isBuildRejected)).toEqual([]);
+      expect(a.closed).toBe(false);
+    });
+  });
+
+  describe('snapshots and storage (B.1, B.6)', () => {
+    it('a new base has placed [] in the snapshot, in /api/base and in storage', async () => {
+      const a = await Client.connect();
+      expect((await a.waitFor(isSnapshot)).placed).toEqual([]);
+      expect((await fetchBase()).placed).toEqual([]);
+      expect((await readState())!.placed).toEqual([]);
+    });
+
+    it('a stored list shows in build order with reqId, on connect and on reconnect', async () => {
+      const a = await fresh();
+      const list = [built(CELL_B, 'm1', { kind: 'comms' }), built(CELL_A, 'm0')];
+      await seed({ placed: list });
+      const b = await fresh();
+      expect(b.messages.find(isSnapshot)!.placed).toEqual(list);
+      b.close();
+      const again = await fresh();
+      expect(again.messages.find(isSnapshot)!.placed).toEqual(list);
+      expect((await fetchBase()).placed).toEqual(list);
+      a.close();
+    });
+
+    it('a base:v2 from before 012 reads with placed []; a pure read writes nothing', async () => {
+      const old = JSON.parse(PRE012_STORED) as Record<string, unknown>;
+      await runInDurableObject(stub(), (_i, state) => state.storage.put(STATE_KEY, old));
+      const snap = await fetchBase();
+      expect(snap).toMatchObject({ placed: [], parts: old.parts, repairs: old.repairs, version: old.version });
+      expect(await readState()).toEqual(old);
+    });
+
+    it('after the first save a base from before 012 has placed [], old fields kept', async () => {
+      const old = JSON.parse(PRE012_STORED) as Record<string, unknown>;
+      await runInDurableObject(stub(), (_i, state) => state.storage.put(STATE_KEY, old));
+      const a = await Client.connect();
+      expect((await a.waitFor(isSnapshot)).placed).toEqual([]);
+      expect(await readState()).toMatchObject({ placed: [], parts: old.parts, instanceId: old.instanceId });
+    });
+
+    it('a broken stored list is cleaned on read: malformed, repeated and overlapping entries dropped', async () => {
+      const a = await fresh();
+      const good = built(CELL_A, 'm0');
+      await seed({
+        placed: [
+          good,
+          { ...good, cx: 2 },
+          built(CELL_SIDE, 'm2'),
+          { ...built(CELL_B, 'm3'), reqId: '' },
+        ] as PlacedModule[],
+      });
+      expect((await fetchBase()).placed).toEqual([good]);
+      a.close();
+    });
+
+    it('a repair keeps placed in storage', async () => {
+      await withFaults(fault('oxygen'));
+      const list = [built(CELL_A, 'm0')];
+      await seed({ placed: list });
+      const a = await fresh();
+      a.send({ type: 'repair', faultId: 'seed-oxygen' });
+      await a.waitFor(isRepaired);
+      expect((await readState())!.placed).toEqual(list);
+    });
+  });
+
+  describe('with building on (the path 012-3b turns on)', () => {
+    it('a place builds for everyone: mine on the requester only, one part spent, saved', async () => {
+      const a = await fresh();
+      await seed({ parts: 3 });
+      const b = await fresh();
+      const before = Date.now();
+      a.send(place(CELL_A, 'r1'));
+      const [pa, pb] = await Promise.all([a.waitFor(isPlaced), b.waitFor(isPlaced)]);
+      expect(pa).toMatchObject({ mine: true, parts: 2, module: { kind: 'comms', cx: 0, cz: 4, reqId: 'r1' } });
+      expect(pb).toMatchObject({ mine: false, parts: 2 });
+      expect(pa.module).toEqual(pb.module);
+      expect(pa.version).toBe(pb.version);
+      expect(pa.serverNow).toBeGreaterThanOrEqual(before - 1000);
+      expect(pa.module.placedAt).toBe(pa.serverNow);
+      const saved = (await readState())!;
+      expect(saved).toMatchObject({ parts: 2, version: pa.version });
+      expect(saved.placed).toEqual([pa.module]);
+      // A reconnect finds it by reqId.
+      expect((await fresh()).messages.find(isSnapshot)!.placed).toEqual([pa.module]);
+    });
+
+    it('the same reqId twice builds once and the repeat gets no answer', async () => {
+      const a = await fresh();
+      await seed({ parts: 3 });
+      a.send(place(CELL_A, 'same'));
+      a.send(place(CELL_B, 'same'));
+      await a.waitFor(isPlaced);
+      await quiet();
+      expect(a.messages.filter(isPlaced)).toHaveLength(1);
+      expect(a.messages.filter(isBuildRejected)).toEqual([]);
+      expect((await readState())!.parts).toBe(2);
+    });
+
+    it('two people on the same cell at once: one builds, the other is told occupied', async () => {
+      const a = await fresh();
+      await seed({ parts: 5 });
+      const b = await fresh();
+      a.send(place(CELL_A, 'ra'));
+      b.send(place(CELL_SIDE, 'rb'));
+      await a.waitFor(isPlaced);
+      await quiet();
+      const placedMsgs = [...a.messages, ...b.messages].filter(isPlaced);
+      expect(placedMsgs).toHaveLength(2); // one build, seen by both
+      expect(new Set(placedMsgs.map((m) => m.module.id)).size).toBe(1);
+      const rejected = [...a.messages, ...b.messages].filter(isBuildRejected);
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]).toMatchObject({ reason: 'occupied' });
+      const saved = (await readState())!;
+      expect(saved.placed).toHaveLength(1);
+      expect(saved.parts).toBe(4);
+    });
+
+    it('one part, two builds at once: one builds, the other is noParts', async () => {
+      const a = await fresh();
+      await seed({ parts: 1 });
+      const b = await fresh();
+      a.send(place(CELL_A, 'ra'));
+      b.send(place(CELL_B, 'rb'));
+      await a.waitFor(isPlaced);
+      await quiet();
+      const rejected = [...a.messages, ...b.messages].filter(isBuildRejected);
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]).toMatchObject({ reason: 'noParts' });
+      expect((await readState())!).toMatchObject({ parts: 0 });
+    });
+
+    it('the last part, a build and a repair at once: exactly one counts', async () => {
+      await withFaults(fault('oxygen'));
+      await seed({ parts: 1 });
+      const a = await fresh();
+      const b = await fresh();
+      a.send(place(CELL_A, 'ra'));
+      b.send({ type: 'repair', faultId: 'seed-oxygen' });
+      await quiet();
+      await quiet();
+      const all = [...a.messages, ...b.messages];
+      const wins = all.filter(isPlaced).length / 2 + all.filter(isRepaired).length / 2;
+      expect(wins).toBe(1);
+      expect(all.filter(isBuildRejected).length + all.filter(isRejected).length).toBe(1);
+      expect((await readState())!.parts).toBe(0);
+    });
+
+    it('during a blackout a place is told blackout, but a demolish goes through and refunds', async () => {
+      const a = await withFaults(fault('oxygen'), fault('comms'), fault(GENERATOR));
+      await seed({
+        blackout: { id: 'b1', startedAt: Date.now() - 1000 },
+        uptimeStartedAt: null,
+        nextFaultAt: null,
+        parts: 0,
+        placed: [built(CELL_B, 'm1')],
+      });
+      a.send(place(CELL_A, 'r1'));
+      expect(await a.waitFor(isBuildRejected)).toMatchObject({ reqId: 'r1', reason: 'blackout' });
+      a.send({ type: 'demolish', id: 'm1' });
+      expect(await a.waitFor(isDemolished)).toMatchObject({ id: 'm1', parts: 1, refunded: 1, mine: true });
+      expect((await readState())!).toMatchObject({ parts: 1, placed: [] });
+    });
+
+    it('a demolish tells everyone and refunds within the cap; refunded 0 when the store is full', async () => {
+      const a = await fresh();
+      await seed({ parts: 5, placed: [built(CELL_A, 'm0'), built(CELL_B, 'm1')] });
+      const b = await fresh();
+      a.send({ type: 'demolish', id: 'm0' });
+      const [da, db] = await Promise.all([a.waitFor(isDemolished), b.waitFor(isDemolished)]);
+      expect(da).toMatchObject({ id: 'm0', parts: 5, refunded: 0, mine: true });
+      expect(db).toMatchObject({ id: 'm0', parts: 5, refunded: 0, mine: false });
+      expect((await readState())!.placed.map((m) => m.id)).toEqual(['m1']);
+    });
+
+    it('two people demolish the same module at once: one counts, one refund, the other is told gone', async () => {
+      const a = await fresh();
+      await seed({ parts: 2, placed: [built(CELL_A, 'm0')] });
+      const b = await fresh();
+      a.send({ type: 'demolish', id: 'm0' });
+      b.send({ type: 'demolish', id: 'm0' });
+      await a.waitFor(isDemolished);
+      await quiet();
+      const all = [...a.messages, ...b.messages];
+      expect(all.filter(isDemolished)).toHaveLength(2); // one demolish, seen by both
+      expect(all.filter((m) => isDemolished(m) && m.mine)).toHaveLength(1);
+      const gone = all.filter(isBuildRejected);
+      expect(gone).toEqual([{ type: 'buildRejected', reqId: null, id: 'm0', reason: 'gone' }]);
+      expect((await readState())!.parts).toBe(3);
+    });
+
+    it('a base module id is gone, never torn down', async () => {
+      const a = await fresh();
+      a.send({ type: 'demolish', id: GENERATOR });
+      expect(await a.waitFor(isBuildRejected)).toMatchObject({ id: GENERATOR, reason: 'gone' });
+    });
+
+    it('fills to the cap: the 9th builds, the 10th is full', async () => {
+      const a = await fresh();
+      const packing: Cell[] = [];
+      for (const c of BUILDABLE_CELLS) if (!packing.some((p) => conflicts(p, c))) packing.push(c);
+      await seed({ parts: 5, placed: packing.slice(0, 8).map((c, i) => built(c, `m${i}`)) });
+      a.send(place(packing[8]!, 'r9'));
+      await a.waitFor(isPlaced);
+      a.send(place(packing[9]!, 'r10'));
+      expect(await a.waitFor(isBuildRejected)).toMatchObject({ reqId: 'r10', reason: 'full' });
+      expect((await readState())!.placed).toHaveLength(9);
+    });
   });
 });

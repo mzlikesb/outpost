@@ -42,3 +42,41 @@ describe('tapTarget (009-2 playtests: taps and the piece disagreed)', () => {
     expect(tapTarget([], null)).toBeNull();
   });
 });
+
+describe('placed modules take taps (012-3b C.7)', () => {
+  const placedBody = (placedId: string): TapHit => ({ placedId, part: 'body' });
+
+  it('a placed module box picks that module by id, by the same nearest-body rule', () => {
+    expect(pickTap([placedBody('m1')])).toEqual({ placedId: 'm1' });
+    expect(pickTap([margin('oxygen'), placedBody('m1')])).toEqual({ placedId: 'm1' });
+    expect(pickTap([placedBody('m1'), body('generator')])).toEqual({ placedId: 'm1' });
+    expect(pickTap([body('generator'), placedBody('m1')])).toBe('generator');
+  });
+
+  it('the piece still beats a placed module under the finger', () => {
+    expect(tapTarget([placedBody('m1'), piece], live(10))).toBe('piece');
+    expect(tapTarget([placedBody('m1')], gone(10, 100))).toBe('gone');
+  });
+});
+
+describe('placed and base modules overlapping on screen (#174 QA, #47 / #105 rule)', () => {
+  const placedBody = (placedId: string): TapHit => ({ placedId, part: 'body' });
+  const placedMargin = (placedId: string): TapHit => ({ placedId, part: 'margin' });
+
+  it("a placed module's margin in front does not steal the base module body behind it", () => {
+    expect(pickTap([placedMargin('m1'), body('generator')])).toBe('generator');
+  });
+
+  it("a placed module's body in front still wins over a base body behind", () => {
+    expect(pickTap([placedBody('m1'), body('generator')])).toEqual({ placedId: 'm1' });
+  });
+
+  it('a base margin in front does not steal the placed module body behind it', () => {
+    expect(pickTap([margin('oxygen'), placedBody('m1')])).toEqual({ placedId: 'm1' });
+  });
+
+  it('margins only: the nearest one', () => {
+    expect(pickTap([placedMargin('m1'), margin('oxygen')])).toEqual({ placedId: 'm1' });
+    expect(pickTap([margin('oxygen'), placedMargin('m1')])).toBe('oxygen');
+  });
+});

@@ -1,3 +1,4 @@
+import { BUILDABLE_CELLS, BUILDABLE_KINDS, cellCenter } from '../../shared/build';
 import type { BaseModuleId } from '../modules';
 
 /** Where a module stands and how it is framed when selected. The generator is small, so it is scaled up. */
@@ -141,6 +142,50 @@ export const OVERVIEW_POINTS = Object.values(LAYOUT).flatMap((l) => {
     { x: l.x, y: top, z: l.z },
   ];
 });
+
+/** The hex plinth a placed module stands on (`placed.ts` draws it). Here so the overview can frame the top. */
+export const PLINTH_HEIGHT = 0.12;
+
+/**
+ * A module built on each buildable cell, either kind: footprint corners from the model bounds and the
+ * top on the plinth, with the cell centre (#150, 12/3). The overview frames the cells on the camera's
+ * side (`placedOverviewPoints`).
+ */
+export const PLACED_OVERVIEW_CELLS = BUILDABLE_CELLS.map((cell) => {
+  const c = cellCenter(cell);
+  const points = BUILDABLE_KINDS.flatMap((kind) => {
+    const b = MODEL_BOUNDS[kind];
+    const s = LAYOUT[kind].scale;
+    return [
+      { x: c.x - b.halfX * s, y: 0, z: c.z },
+      { x: c.x + b.halfX * s, y: 0, z: c.z },
+      { x: c.x, y: 0, z: c.z - b.halfZ * s },
+      { x: c.x, y: 0, z: c.z + b.halfZ * s },
+      { x: c.x, y: b.height * s + PLINTH_HEIGHT, z: c.z },
+    ];
+  });
+  return { x: c.x, z: c.z, points };
+});
+
+/** A cell this far (world units) behind the base centre, seen from the camera, still counts as a side end. */
+export const SIDE_SLACK = 1.5;
+/** A cell at least this far (world units) towards the camera is on the front row: the ring's inner radius. */
+export const FRONT_ROW_DEPTH = 11;
+
+/**
+ * The placed-module points the overview must show from direction `dir` (target to camera): every cell
+ * at least `minDepth` towards the camera. Wide screens pass `-SIDE_SLACK` (the near row and the
+ * left/right ends); a portrait phone passes `FRONT_ROW_DEPTH` (the front row only: there the side ends
+ * set the width, and framing them pulled the camera half again as far back, #174 12/3). Cells left out
+ * may be cut a little at the screen edge.
+ */
+export function placedOverviewPoints(
+  dir: { x: number; z: number },
+  minDepth = -SIDE_SLACK,
+): { x: number; y: number; z: number }[] {
+  const len = Math.hypot(dir.x, dir.z) || 1;
+  return PLACED_OVERVIEW_CELLS.filter((c) => (c.x * dir.x + c.z * dir.z) / len >= minDepth).flatMap((c) => c.points);
+}
 
 /** Room above each module's top for its name tag or fault badge (world units). */
 const LABEL_ROOM = 2;

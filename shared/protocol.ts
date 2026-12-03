@@ -5,25 +5,31 @@
  * `docs/plans/006-tasks.md` both build on it. Changing a type here needs the lead and both tracks.
  *
  * Protocol 3 (plan 009-2) adds the parts store; the message shapes are those of protocol 2 plus the
- * parts fields. A socket without `?protocol` (a build from before plan 006) is closed with
+ * parts fields. Protocol 4 (plan 012-2) adds nothing to the shapes; the build and demolish messages
+ * were already there, and a tab must speak 4 to draw what they place. A socket without `?protocol` (a build from before plan 006) is closed with
  * `UPDATE_REQUIRED_CODE`. The `Legacy*` shapes below are what such sockets were sent until then;
  * the deployed parser for them lives in `shared/testdata/v1.ts`.
  */
 
+import { isBuildKind, isPlacedId, isReqId, parsePlacedModule, sanitizePlaced } from './build';
+import type { BuildKind, BuildRejectReason, PlacedModule } from './build';
 import { clampParts } from './parts';
 
 /**
- * The protocol this build speaks. Sent in every snapshot and in the WebSocket URL query. 3 from plan
- * 009-2: a repair takes a part, so a protocol-2 tab must reload (its snapshot no longer parses).
+ * The protocol this build speaks. Sent in every snapshot and in the WebSocket URL query. 4 from plan
+ * 012-2: placed modules must be drawn, so a protocol-3 tab must reload (it would not show them).
  */
-export const PROTOCOL_VERSION = 3;
-/** Query parameter on `/ws` that carries the client's protocol (`/ws?protocol=3`). */
+export const PROTOCOL_VERSION = 4;
+/** Query parameter on `/ws` that carries the client's protocol (`/ws?protocol=4`). */
 export const PROTOCOL_PARAM = 'protocol';
 
 /** Largest client message the server accepts, in UTF-8 bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 256;
 
-/** `hold`, `repair` and `collect` allowed per socket per second; the rest are ignored. `release` is never limited. */
+/**
+ * `hold`, `repair`, `collect`, `place` and `demolish` allowed per socket per second, one shared
+ * budget; the rest are ignored. `release` is never limited.
+ */
 export const MAX_CLIENT_MESSAGES_PER_SECOND = 5;
 
 /**
@@ -121,6 +127,11 @@ export interface SnapshotMessage {
   parts: number;
   /** Slot of the last piece collected (`shared/parts.ts` `partSlot`); -1 for none or when missing. */
   lastPartSlot: number;
+  /**
+   * Modules players built, in build order (plan 012 B.6). Read by the storage rule
+   * (`shared/build.ts` `sanitizePlaced`); missing or not a list (a server from before 012) is [].
+   */
+  placed: PlacedModule[];
 }
 
 /** What a `fault` carries when that fault started a blackout (plan 006 A.4, B.11). */
@@ -201,6 +212,45 @@ export interface RepairRejectedMessage {
   reason: 'noParts';
 }
 
+/** Someone built a module (plan 012 B.4). Versioned: `version` rose with it. */
+export interface PlacedMessage {
+  type: 'placed';
+  version: number;
+  module: PlacedModule;
+  /** Parts in the store after the build. */
+  parts: number;
+  /** True only on the socket whose `place` built it. A missing `mine` parses as false. */
+  mine: boolean;
+  serverNow: number;
+}
+
+/** Someone tore a built module down (plan 012 B.5). Versioned. */
+export interface DemolishedMessage {
+  type: 'demolished';
+  version: number;
+  /** The `PlacedModule.id` that is gone. */
+  id: string;
+  /** Parts in the store after the refund. */
+  parts: number;
+  /** Parts actually refunded: 1, or 0 when the store was full. */
+  refunded: 0 | 1;
+  /** True only on the socket whose `demolish` counted. A missing `mine` parses as false. */
+  mine: boolean;
+  serverNow: number;
+}
+
+/**
+ * Sent only to the socket whose `place` or `demolish` was turned away; the base did not change
+ * (plan 012 B.4, B.5, B.9). A `place` is answered with its `reqId` (`id` null), a `demolish` with
+ * its `id` (`reqId` null). A missing one parses as null; at least one is set.
+ */
+export interface BuildRejectedMessage {
+  type: 'buildRejected';
+  reqId: string | null;
+  id: string | null;
+  reason: BuildRejectReason;
+}
+
 /**
  * How many *other* people hold the repair button on each fault right now. The server builds it per
  * socket and leaves out the receiver's own hold, so the client never subtracts anything.
@@ -224,7 +274,10 @@ export type ServerMessage =
   | ActivityMessage
   | PresenceMessage
   | PartsMessage
-  | RepairRejectedMessage;
+  | RepairRejectedMessage
+  | PlacedMessage
+  | DemolishedMessage
+  | BuildRejectedMessage;
 
 /** `GET /api/history`. Pure read. */
 export interface HistoryResponse {
@@ -285,7 +338,23 @@ export interface CollectRequest {
   slot: number;
 }
 
-export type ClientMessage = RepairRequest | HoldRequest | ReleaseRequest | CollectRequest;
+/** Build `kind` on the cell (`cx`, `cz`) (plan 012 B.4). `reqId`: 1-16 of `[A-Za-z0-9]`, made by the client. */
+export interface PlaceRequest {
+  type: 'place';
+  cx: number;
+  cz: number;
+  kind: BuildKind;
+  reqId: string;
+}
+
+/** Tear down the built module `id` (plan 012 B.5). */
+export interface DemolishRequest {
+  type: 'demolish';
+  id: string;
+}
+
+export type ClientMessage =
+  RepairRequest | HoldRequest | ReleaseRequest | CollectRequest | PlaceRequest | DemolishRequest;
 
 // ---- parsing ----
 
@@ -383,9 +452,9 @@ function parseJson(raw: string): unknown {
   }
 }
 
-function parseSnapshot(m: Record<string, unknown>): SnapshotMessage | null {
+function parseSnapshot(m: Record<string, unknown>, protocol: number): SnapshotMessage | null {
   // The protocol first (plan 009 R2): another one is incompatible whatever the other fields say.
-  if (m.protocol !== PROTOCOL_VERSION) return null;
+  if (m.protocol !== protocol) return null;
   const { version, repairs, presence, longestUptimeMs, instanceId, serverNow, uptimeStartedAt } = m;
   if (!isCount(version) || !isCount(repairs) || !isCount(presence) || !isCount(longestUptimeMs)) return null;
   if (typeof instanceId !== 'string' || !isTime(serverNow)) return null;
@@ -397,7 +466,7 @@ function parseSnapshot(m: Record<string, unknown>): SnapshotMessage | null {
   if (!faults || !blackouts || blackout === undefined || lastRepair === undefined) return null;
   return {
     type: 'snapshot',
-    protocol: PROTOCOL_VERSION,
+    protocol,
     version,
     faults,
     repairs,
@@ -411,8 +480,18 @@ function parseSnapshot(m: Record<string, unknown>): SnapshotMessage | null {
     serverNow,
     parts: partsCount(m.parts) ?? 0,
     lastPartSlot: isSlot(m.lastPartSlot) ? m.lastPartSlot : -1,
+    placed: sanitizePlaced(m.placed),
   };
 }
+
+const BUILD_REJECT_REASONS: readonly BuildRejectReason[] = [
+  'invalid',
+  'occupied',
+  'full',
+  'blackout',
+  'noParts',
+  'gone',
+];
 
 /** A store count cut to 0..`PARTS_CAP` (`clampParts`), or null when it is not an integer. */
 const partsCount = clampParts;
@@ -423,19 +502,19 @@ function isSlot(v: unknown): v is number {
 }
 
 /**
- * Parses a message of this build's protocol from the server (WS frame or `/api/base` body).
+ * Parses a message of `protocol` (this build's by default) from the server (WS frame or `/api/base` body).
  * Returns null for invalid JSON, unknown `type`, missing or mistyped fields, or a snapshot whose
- * `protocol` is not `PROTOCOL_VERSION`. Unknown extra fields are dropped. A missing `blackoutStart`
+ * `protocol` is not the `protocol` argument. Unknown extra fields are dropped. A missing `blackoutStart`
  * or `blackoutEnd` reads as null; a present but malformed one rejects the message. The fields added
  * by plan 009 (`parts`, `lastPartSlot`, `serverNow` on `repaired`) read as their "none" value when
  * missing or malformed, so a server from before 009 (a rollback) still parses.
  */
-export function parseServerMessage(raw: string): ServerMessage | null {
+export function parseServerMessage(raw: string, protocol: number = PROTOCOL_VERSION): ServerMessage | null {
   const m = parseJson(raw);
   if (!isRecord(m)) return null;
   switch (m.type) {
     case 'snapshot':
-      return parseSnapshot(m);
+      return parseSnapshot(m, protocol);
     case 'fault': {
       const fault = parseFault(m.fault);
       const blackoutStart = optional(m.blackoutStart, parseBlackoutStart);
@@ -473,6 +552,36 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     case 'repairRejected':
       if (!isId(m.faultId) || m.reason !== 'noParts') return null;
       return { type: 'repairRejected', faultId: m.faultId, reason: 'noParts' };
+    case 'placed': {
+      const module = parsePlacedModule(m.module);
+      const parts = partsCount(m.parts);
+      if (!isCount(m.version) || !module || parts === null || !isTime(m.serverNow)) return null;
+      return { type: 'placed', version: m.version, module, parts, mine: m.mine === true, serverNow: m.serverNow };
+    }
+    case 'demolished': {
+      const parts = partsCount(m.parts);
+      const { refunded } = m;
+      if (!isCount(m.version) || !isPlacedId(m.id) || parts === null || !isTime(m.serverNow)) return null;
+      if (refunded !== 0 && refunded !== 1) return null;
+      return {
+        type: 'demolished',
+        version: m.version,
+        id: m.id,
+        parts,
+        refunded,
+        mine: m.mine === true,
+        serverNow: m.serverNow,
+      };
+    }
+    case 'buildRejected': {
+      const reqId = m.reqId ?? null;
+      const id = m.id ?? null;
+      if (reqId !== null && !isReqId(reqId)) return null;
+      if (id !== null && !isPlacedId(id)) return null;
+      if (reqId === null && id === null) return null;
+      if (!BUILD_REJECT_REASONS.includes(m.reason as BuildRejectReason)) return null;
+      return { type: 'buildRejected', reqId, id, reason: m.reason as BuildRejectReason };
+    }
     case 'activity': {
       const holds = parseHolds(m.holds);
       return holds ? { type: 'activity', holds } : null;
@@ -490,10 +599,10 @@ export function parseServerMessage(raw: string): ServerMessage | null {
  * `protocol` differs from `PROTOCOL_VERSION`, or that `parseServerMessage` rejects. The client then
  * locks repairs and shows `새 버전이 나왔어요 · 새로고침` (plan 006 B.13). Anything else is false.
  */
-export function isIncompatibleSnapshot(raw: string): boolean {
+export function isIncompatibleSnapshot(raw: string, protocol: number = PROTOCOL_VERSION): boolean {
   const m = parseJson(raw);
   if (!isRecord(m) || m.type !== 'snapshot') return false;
-  return parseServerMessage(raw) === null;
+  return parseServerMessage(raw, protocol) === null;
 }
 
 /**
@@ -513,8 +622,10 @@ export const UPDATE_REQUIRED_REASON = 'update required';
 /**
  * Parses a message from a client. Returns null when the frame is binary, larger than
  * `MAX_CLIENT_MESSAGE_BYTES` (UTF-8 bytes), invalid JSON, an unknown `type`, a `repair`/`hold`/
- * `release` whose `faultId` is not a non-empty string, or a `collect` whose `slot` is not a
- * non-negative integer. Unknown extra fields are dropped.
+ * `release` whose `faultId` is not a non-empty string, a `collect` whose `slot` is not a
+ * non-negative integer, a `place` whose `cx`/`cz` are not integers, `kind` is not a `BuildKind` or
+ * `reqId` is not an `isReqId`, or a `demolish` whose `id` is not an `isPlacedId`. Whether a cell is
+ * buildable is the server's call (`placeVerdict`). Unknown extra fields are dropped.
  */
 export function parseClientMessage(raw: string | ArrayBuffer): ClientMessage | null {
   if (typeof raw !== 'string') return null;
@@ -522,7 +633,13 @@ export function parseClientMessage(raw: string | ArrayBuffer): ClientMessage | n
   const m = parseJson(raw);
   if (!isRecord(m)) return null;
   if (m.type === 'collect') return isCount(m.slot) ? { type: 'collect', slot: m.slot } : null;
-  if (!isId(m.faultId)) return null;
+  if (m.type === 'place') {
+    const { cx, cz, kind, reqId } = m;
+    if (!Number.isInteger(cx) || !Number.isInteger(cz) || !isBuildKind(kind) || !isReqId(reqId)) return null;
+    return { type: 'place', cx: cx as number, cz: cz as number, kind, reqId };
+  }
+  if (m.type === 'demolish') return isPlacedId(m.id) ? { type: 'demolish', id: m.id } : null;
   if (m.type !== 'repair' && m.type !== 'hold' && m.type !== 'release') return null;
+  if (!isId(m.faultId)) return null;
   return { type: m.type, faultId: m.faultId };
 }

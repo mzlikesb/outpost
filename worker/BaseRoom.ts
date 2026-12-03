@@ -7,8 +7,11 @@ import {
   parseClientMessage,
   socketProtocol,
   type ActivityMessage,
+  type BuildRejectedMessage,
+  type DemolishedMessage,
   type FaultMessage,
   type PartsMessage,
+  type PlacedMessage,
   type PresenceMessage,
   type RepairRejectedMessage,
   type RepairedMessage,
@@ -23,16 +26,19 @@ import {
   arrive,
   collect,
   decideAlarm,
+  demolish,
   decideOnAlarm,
   initialState,
   injectFault,
   leave,
   migrateLegacy,
+  place,
   plannedAlarmAt,
   repair,
   toHistory,
   toSnapshot,
   withPartDefaults,
+  withPlacedDefaults,
   type BaseState,
   type LegacyState,
   type Rng,
@@ -50,6 +56,12 @@ export const INSTANCE_ID_KEY = 'instanceId';
  * moves both together. Off, pieces are still collected and the store still fills.
  */
 export const PARTS_REQUIRED: boolean = true;
+/**
+ * Whether players may build and demolish (plan 012 B.9). A code constant, not an env value: on
+ * from 012-3b together with the client's build and demolish. Off (a rollback below 012-3b), both
+ * are rejected `invalid` and nothing changes, so a stored module cannot be torn down for parts.
+ */
+export const BUILD_ENABLED: boolean = true;
 
 /**
  * The single shared base (plan 006). Rules live in `./state`, `./holds`, `./legacy`; this class does
@@ -74,6 +86,9 @@ export const PARTS_REQUIRED: boolean = true;
  *   With `PARTS_REQUIRED` and an empty store: `repairRejected` to this socket only, and its hold on
  *   that fault released (`activity` to the others), so nobody reads "someone is fixing it".
  *   `collect`: `collect()`; on success save and `parts` to protocol-2 sockets (`mine` per socket).
+ *   `place` / `demolish`: `place()` / `demolish()` with `buildEnabled`; on success save and `placed` /
+ *   `demolished` to protocol-2 sockets (`mine` per socket); a rejection goes to this socket only as
+ *   `buildRejected`; a duplicate `place` (same `reqId`) sends nothing.
  *   `hold` / `release`: update this socket's attachment (`startHold` / `releaseHold`); if it changed,
  *   send each protocol-2 socket `activityFor(all holds, its own hold)`.
  *   Then the alarm rule.
@@ -90,6 +105,8 @@ export class BaseRoom extends DurableObject<Env> {
   /** Per-socket rate limiters. Lost on hibernation, which only gives the socket a fresh budget. */
   private readonly limiters = new WeakMap<WebSocket, (now: number) => boolean>();
   private readonly rng: Rng = { rand: Math.random, newId: () => crypto.randomUUID() };
+  /** `BUILD_ENABLED`. Public so tests can switch building off through `runInDurableObject`. */
+  buildEnabled: boolean = BUILD_ENABLED;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -181,6 +198,59 @@ export class BaseRoom extends DurableObject<Env> {
               } satisfies PartsMessage)
             : null,
         );
+      }
+    } else if (msg.type === 'place') {
+      const result = place(state, msg, now, this.rng, { buildEnabled: this.buildEnabled });
+      if (result.kind === 'placed') {
+        state = result.state;
+        await this.save(state);
+        this.sendAll(peers, (info) =>
+          info.protocol === 2
+            ? ({
+                type: 'placed',
+                version: state.version,
+                module: result.module,
+                parts: state.parts,
+                mine: isMine(me.id, info.id),
+                serverNow: now,
+              } satisfies PlacedMessage)
+            : null,
+        );
+      } else if (result.kind === 'rejected' && me.protocol === 2) {
+        const rejected: BuildRejectedMessage = {
+          type: 'buildRejected',
+          reqId: msg.reqId,
+          id: null,
+          reason: result.reason,
+        };
+        broadcastEach([ws], () => JSON.stringify(rejected));
+      }
+    } else if (msg.type === 'demolish') {
+      const result = demolish(state, msg.id, now, { buildEnabled: this.buildEnabled });
+      if (result.kind === 'demolished') {
+        state = result.state;
+        await this.save(state);
+        this.sendAll(peers, (info) =>
+          info.protocol === 2
+            ? ({
+                type: 'demolished',
+                version: state.version,
+                id: msg.id,
+                parts: state.parts,
+                refunded: result.refunded,
+                mine: isMine(me.id, info.id),
+                serverNow: now,
+              } satisfies DemolishedMessage)
+            : null,
+        );
+      } else if (me.protocol === 2) {
+        const rejected: BuildRejectedMessage = {
+          type: 'buildRejected',
+          reqId: null,
+          id: msg.id,
+          reason: result.reason,
+        };
+        broadcastEach([ws], () => JSON.stringify(rejected));
       }
     } else if (msg.type === 'repair') {
       const result = repair(state, msg.faultId, now, this.rng, { partsRequired: PARTS_REQUIRED });
@@ -376,13 +446,13 @@ export class BaseRoom extends DurableObject<Env> {
   }
 
   /**
-   * Reads `base:v2` (one from before plan 009 gets `withPartDefaults`); when it is missing, the
+   * Reads `base:v2` (one from before plan 009 gets `withPartDefaults`, before plan 012 `withPlacedDefaults`); when it is missing, the
    * migrated old key or a fresh base. Never writes
    * (callers save when they decide to) and never touches the old key.
    */
   private async loadState(): Promise<{ state: BaseState; stored: boolean }> {
     const stored = await this.ctx.storage.get<BaseState>(STATE_KEY);
-    if (stored) return { state: withPartDefaults(stored, Date.now()), stored: true };
+    if (stored) return { state: withPlacedDefaults(withPartDefaults(stored, Date.now())), stored: true };
     const now = Date.now();
     const legacy = await this.ctx.storage.get<LegacyState>(LEGACY_STATE_KEY);
     if (legacy) return { state: migrateLegacy(legacy, now, this.rng), stored: false };

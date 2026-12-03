@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Color } from 'three';
 import type { ModuleId } from '../../../shared/protocol';
 import { AFTERGLOW_MS } from '../../feedback';
-import { relightDelayMs } from '../blackout';
+import { BLACKOUT_BODY, RELIGHT_FADE_MS, RELIGHT_FLASH, relightDelayMs } from '../blackout';
 import { PALETTE } from '../palette';
 import type { ModuleHandle } from '../moduleTypes';
 import { FAULT_COLOR, OK_COLOR, REPAIR_FLASH_COLOR, step, SWEEP_S, useOneShot } from './shared';
@@ -22,11 +22,8 @@ const PULSE_RATE = 4;
 const FAULT_DIM = 0.12;
 /** The broken generator pulses this much brighter during a blackout: it is the way out of the dark. */
 const BLACKOUT_GENERATOR_BOOST = 1.6;
-/** A healthy module's body during a blackout. */
-const BLACKOUT_BODY = 0.3;
 /** Seconds a module takes to come back to full light once its turn in the relight order arrives. */
-const RELIGHT_FADE_S = 0.35;
-const RELIGHT_FLASH = 0.7;
+const RELIGHT_FADE_S = RELIGHT_FADE_MS / 1000;
 /** Someone else's repair leaves the module softly green for `AFTERGLOW_MS` (principle 1). */
 const AFTERGLOW_S = AFTERGLOW_MS / 1000;
 const AFTERGLOW_PEAK = 0.8;

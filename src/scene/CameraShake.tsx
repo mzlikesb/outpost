@@ -2,7 +2,8 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo } from 'react';
 import type { CameraControls as CameraControlsImpl } from '@react-three/drei';
 import { useStore } from '../store';
-import { SHAKE_REF_DISTANCE, ShakeDriver, shouldShake } from './shake';
+import { newFx } from '../buildFx';
+import { BUILD_SHAKE_GAIN, SHAKE_REF_DISTANCE, ShakeDriver, shouldShake } from './shake';
 
 /** CameraControls updates at -1 (drei `CameraControls`); the undo must run before it. */
 const UNDO_PRIORITY = -2;
@@ -24,6 +25,9 @@ export function CameraShake() {
     () =>
       useStore.subscribe((s, prev) => {
         if (shouldShake(prev.feedback.effect, s.feedback.effect)) driver.start(performance.now());
+        // My module landing: a softer kick than a repair's.
+        else if (newFx(prev.buildFx, s.buildFx).some((f) => f.type === 'land' && f.mine))
+          driver.start(performance.now(), BUILD_SHAKE_GAIN);
       }),
     [driver],
   );

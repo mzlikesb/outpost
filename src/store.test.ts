@@ -7,13 +7,15 @@ import type {
   RepairedMessage,
   SnapshotMessage,
 } from '../shared/protocol';
-import { initialFeedback } from './feedback';
+import { initialFeedback, toastText } from './feedback';
 import { HOLD_MS, initialRepairUi } from './hold';
 import {
   selectActivity,
   selectAnyFault,
   selectBlackout,
+  selectCanBuild,
   selectFaults,
+  selectPlaced,
   selectModuleFault,
   selectModuleStatus,
   selectOthersHolding,
@@ -21,6 +23,7 @@ import {
   selectPartsChip,
   selectReady,
   selectServerNow,
+  selectDemolishFor,
   setClientSender,
   useStore,
 } from './store';
@@ -28,6 +31,11 @@ import { initialSync } from './sync';
 import { PICKUP_TIMEOUT_MS, idlePickup, initialChipFx, initialFlight, initialPing } from './parts';
 import { PARTS_CAP, PART_SLOT_MS, partSlot } from '../shared/parts';
 import { shouldShake } from './scene/shake';
+import { BUILD_WAIT_MS, DEMOLISH_HOLD_MS, idleDemolish } from './buildRequest';
+import { initialBuild } from './ui/build';
+import { useBuild } from './ui/buildStore';
+import { SETTLE_MS, freshIds, initialSeen } from './seen';
+import { NUDGE_TEXT } from './buildNudge';
 
 const T = 1_800_000_000_000;
 const oxy = { id: 'f1', moduleId: 'oxygen', createdAt: T - 9000 } as const;
@@ -36,7 +44,7 @@ const gen = { id: 'g1', moduleId: 'generator', createdAt: T - 8000 } as const;
 function snapshot(overrides: Partial<SnapshotMessage> = {}): SnapshotMessage {
   return {
     type: 'snapshot',
-    protocol: 3,
+    protocol: 4,
     version: 5,
     faults: [oxy],
     repairs: 2,
@@ -50,6 +58,7 @@ function snapshot(overrides: Partial<SnapshotMessage> = {}): SnapshotMessage {
     serverNow: T,
     parts: 2,
     lastPartSlot: -1,
+    placed: [],
     ...overrides,
   };
 }
@@ -96,6 +105,13 @@ beforeEach(() => {
     partsNotice: false,
     chipFx: initialChipFx,
     flight: initialFlight,
+    // 012-4: no stored time (no marks), no motions, and the build nudge already used up, so the
+    // older tests' toasts are untouched; the 012-4 blocks below set their own.
+    seen: initialSeen(null, true),
+    buildFx: [],
+    buildNews: null,
+    nudge: 'done',
+    buildNudgeAt: null,
   });
   sent = [];
   setClientSender((msg) => sent.push(msg));
@@ -633,5 +649,485 @@ describe('pieceTaken (009-2 playtest 3)', () => {
     s().dispatchPickup({ type: 'tick', now: 10 + PICKUP_TIMEOUT_MS });
     expect(s().pickup).toEqual(idlePickup);
     expect(s().feedback.toast).toBeNull();
+  });
+});
+
+describe('placed modules in the store (plan 012-2)', () => {
+  const a = { id: 'a', kind: 'comms', cx: 0, cz: 4, placedAt: T - 1000, reqId: 'ra' } as const;
+  const b = { id: 'b', kind: 'oxygen', cx: -4, cz: 0, placedAt: T - 900, reqId: 'rb' } as const;
+
+  it('selectPlaced is one stable empty list before any snapshot', () => {
+    useStore.setState({ sync: initialSync });
+    const empty = selectPlaced(useStore.getState());
+    expect(empty).toEqual([]);
+    expect(selectPlaced(useStore.getState())).toBe(empty);
+  });
+
+  it('follows snapshot, placed and demolished, and stays the same array between unrelated messages', () => {
+    const st = s;
+    st().receive(snapshot({ placed: [a] }), 0, T);
+    expect(selectPlaced(st())).toEqual([a]);
+    st().receive({ type: 'placed', version: 6, module: b, parts: 1, mine: false, serverNow: T }, 10, T);
+    expect(selectPlaced(st())).toEqual([a, b]);
+    expect(st().sync.base?.parts).toBe(1);
+    const list = selectPlaced(st());
+    st().receive({ type: 'presence', count: 4 }, 20, T);
+    expect(selectPlaced(st())).toBe(list);
+    st().receive({ type: 'demolished', version: 7, id: 'a', parts: 2, refunded: 1, mine: false, serverNow: T }, 30, T);
+    expect(selectPlaced(st())).toEqual([b]);
+    st().receive({ type: 'buildRejected', reqId: 'r1', id: null, reason: 'invalid' }, 40, T);
+    expect(selectPlaced(st())).toEqual([b]);
+    // Mirroring never sends anything.
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the last compatible list once the protocol is incompatible (the screen stays put)', () => {
+    const st = s;
+    st().receive(snapshot({ placed: [a] }), 0, T);
+    st().markIncompatible();
+    expect(selectPlaced(st())).toEqual([a]);
+  });
+
+  it('selectCanBuild follows the connection, the WS snapshot and the protocol', () => {
+    const st = s;
+    useStore.setState({ sync: initialSync, connection: 'open' });
+    expect(selectCanBuild(st())).toBe(false);
+    st().receive(snapshot(), 0, T);
+    expect(selectCanBuild(st())).toBe(true);
+    st().setConnection('reconnecting');
+    expect(selectCanBuild(st())).toBe(false);
+    st().setConnection('open');
+    st().markIncompatible();
+    expect(selectCanBuild(st())).toBe(false);
+  });
+});
+
+describe('building over the wire (012-3b C.5, C.6)', () => {
+  const st = s;
+  const cell = { cx: 0, cz: 4 };
+  const placedBy = (reqId: string, id = 'm1') => ({ id, kind: 'comms' as const, cx: 0, cz: 4, placedAt: T, reqId });
+
+  beforeEach(() => {
+    useStore.setState({ placeWait: null, demolish: idleDemolish, selectedPlaced: null });
+    useBuild.setState({ state: initialBuild });
+  });
+
+  it('[짓기] sends one place with a fresh 12-16 char reqId; a second one while waiting sends nothing', () => {
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().sendPlace('comms', cell, 100);
+    expect(sent).toHaveLength(1);
+    const msg = sent[0] as { type: string; reqId: string; cx: number; cz: number; kind: string };
+    expect(msg).toMatchObject({ type: 'place', cx: 0, cz: 4, kind: 'comms' });
+    expect(msg.reqId.length).toBeGreaterThanOrEqual(12);
+    expect(msg.reqId.length).toBeLessThanOrEqual(16);
+    expect(st().placeWait?.reqId).toBe(msg.reqId);
+    st().sendPlace('oxygen', { cx: 0, cz: -4 }, 200);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('nothing is sent while building is locked (socket down or incompatible)', () => {
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().setConnection('reconnecting');
+    st().sendPlace('comms', cell, 100);
+    st().setConnection('open');
+    st().markIncompatible();
+    st().sendPlace('comms', cell, 100);
+    expect(sent).toEqual([]);
+    expect(st().placeWait).toBeNull();
+  });
+
+  it('my placed ends the wait; built while building is closed shows a toast', () => {
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().sendPlace('comms', cell, 100);
+    const reqId = st().placeWait!.reqId;
+    st().receive({ type: 'placed', version: 6, module: placedBy(reqId), parts: 1, mine: true, serverNow: T }, 200, T);
+    expect(st().placeWait).toBeNull();
+    expect(st().feedback.toast && toastText(st().feedback.toast!)).toBe('통신탑을 지었어요');
+  });
+
+  it('a rejection ends the wait with its line', () => {
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().sendPlace('comms', cell, 100);
+    const reqId = st().placeWait!.reqId;
+    st().receive({ type: 'buildRejected', reqId, id: null, reason: 'invalid' }, 200, T);
+    expect(st().placeWait).toBeNull();
+    expect(toastText(st().feedback.toast!)).toBe('지금은 지을 수 없어요');
+  });
+
+  it('the wait survives building closing and reopening (pendingReqId is kept)', () => {
+    st().receive(snapshot({ faults: [] }), 0, T);
+    useBuild.getState().dispatch({ type: 'toggle' });
+    st().sendPlace('comms', cell, 100);
+    const reqId = st().placeWait!.reqId;
+    useBuild.getState().dispatch({ type: 'toggle' });
+    useBuild.getState().dispatch({ type: 'toggle' });
+    expect(st().placeWait?.reqId).toBe(reqId);
+  });
+
+  it('3 s with the socket open: retry; the wait clock stops while the socket is down', () => {
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().sendPlace('comms', cell, 0);
+    st().tickBuild(BUILD_WAIT_MS - 1);
+    expect(st().placeWait).not.toBeNull();
+    st().setConnection('reconnecting');
+    st().tickBuild(60_000);
+    expect(st().placeWait).not.toBeNull();
+    const reqId = st().placeWait!.reqId;
+    st().setConnection('open');
+    st().receive(snapshot({ faults: [], placed: [placedBy(reqId)] }), 61_000, T);
+    expect(st().placeWait).toBeNull();
+    // Reconnecting never resends the place.
+    expect(sent.filter((m) => m.type === 'place')).toHaveLength(1);
+  });
+
+  it('incompatible drops the wait', () => {
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().sendPlace('comms', cell, 0);
+    st().markIncompatible();
+    expect(st().placeWait).toBeNull();
+  });
+
+  it('deselecting (a tap on empty space) also closes a placed module panel', () => {
+    st().receive(snapshot({ faults: [], placed: [placedBy('r1')] }), 0, T);
+    st().pickPlaced('m1');
+    expect(st().selectedPlaced).toBe('m1');
+    st().select(null);
+    expect(st().selectedPlaced).toBeNull();
+    expect(st().selected).toBeNull();
+  });
+
+  it('a placed module panel: opening it closes the module panel and the record panel', () => {
+    st().receive(snapshot({ faults: [], placed: [placedBy('r1')] }), 0, T);
+    st().select('oxygen');
+    st().pickPlaced('m1');
+    expect(st().selectedPlaced).toBe('m1');
+    expect(st().selected).toBeNull();
+    st().openHistory(true);
+    expect(st().selectedPlaced).toBeNull();
+    st().pickPlaced('m1');
+    st().select('generator');
+    expect(st().selectedPlaced).toBeNull();
+  });
+
+  it('demolish: a 1 s hold sends one demolish; my demolished closes the panel', () => {
+    st().receive(snapshot({ faults: [], placed: [placedBy('r1')] }), 0, T);
+    st().pickPlaced('m1');
+    st().dispatchDemolish({ type: 'press', id: 'm1', now: 0, allowed: true });
+    st().dispatchDemolish({ type: 'tick', now: DEMOLISH_HOLD_MS });
+    expect(sent).toEqual([{ type: 'demolish', id: 'm1' }]);
+    expect(st().demolish.kind).toBe('pending');
+    st().receive(
+      { type: 'demolished', version: 6, id: 'm1', parts: 3, refunded: 1, mine: true, serverNow: T },
+      DEMOLISH_HOLD_MS + 50,
+      T,
+    );
+    expect(st().demolish.kind).toBe('idle');
+    expect(st().selectedPlaced).toBeNull();
+  });
+
+  it('someone else demolishing the open module: the panel closes with "someone was first"', () => {
+    st().receive(snapshot({ faults: [], placed: [placedBy('r1')] }), 0, T);
+    st().pickPlaced('m1');
+    st().dispatchDemolish({ type: 'press', id: 'm1', now: 0, allowed: true });
+    st().receive(
+      { type: 'demolished', version: 6, id: 'm1', parts: 3, refunded: 1, mine: false, serverNow: T },
+      300,
+      T,
+    );
+    expect(st().selectedPlaced).toBeNull();
+    expect(toastText(st().feedback.toast!)).toBe('누군가 먼저 철거했어요');
+    expect(sent).toEqual([]);
+  });
+
+  it('buildRejected invalid on a demolish: the button comes back, the panel stays', () => {
+    st().receive(snapshot({ faults: [], placed: [placedBy('r1')] }), 0, T);
+    st().pickPlaced('m1');
+    st().dispatchDemolish({ type: 'press', id: 'm1', now: 0, allowed: true });
+    st().dispatchDemolish({ type: 'tick', now: DEMOLISH_HOLD_MS });
+    st().receive({ type: 'buildRejected', reqId: null, id: 'm1', reason: 'invalid' }, DEMOLISH_HOLD_MS + 10, T);
+    expect(st().demolish.kind).toBe('idle');
+    expect(st().selectedPlaced).toBe('m1');
+  });
+
+  it('my build and my demolish move the parts chip (-1 / +1)', () => {
+    st().receive(snapshot({ faults: [], parts: 2 }), 0, T);
+    const seq = st().chipFx.seq;
+    st().receive({ type: 'placed', version: 6, module: placedBy('r1'), parts: 1, mine: true, serverNow: T }, 10, T);
+    expect(st().chipFx).toMatchObject({ seq: seq + 1, delta: -1 });
+    st().receive({ type: 'demolished', version: 7, id: 'm1', parts: 2, refunded: 1, mine: false, serverNow: T }, 20, T);
+    expect(st().chipFx).toMatchObject({ seq: seq + 2, delta: 1 });
+  });
+});
+
+describe('demolish state belongs to one module (#174 QA)', () => {
+  const st = s;
+  const mod = (id: string, cx: number) => ({ id, kind: 'comms' as const, cx, cz: 4, placedAt: T, reqId: `r${id}` });
+
+  beforeEach(() => {
+    useStore.setState({ placeWait: null, demolish: idleDemolish, selectedPlaced: null });
+  });
+
+  it("A's wait does not lock B's panel, and A's answer does not close B's panel", () => {
+    st().receive(snapshot({ faults: [], placed: [mod('m1', 0), mod('m2', -2)] }), 0, T);
+    st().pickPlaced('m1');
+    st().dispatchDemolish({ type: 'press', id: 'm1', now: 0, allowed: true });
+    st().dispatchDemolish({ type: 'tick', now: DEMOLISH_HOLD_MS });
+    expect(selectDemolishFor(st(), 'm1').kind).toBe('pending');
+    st().pickPlaced(null);
+    st().pickPlaced('m2');
+    expect(selectDemolishFor(st(), 'm2')).toEqual(idleDemolish);
+    st().receive(
+      { type: 'demolished', version: 6, id: 'm1', parts: 3, refunded: 1, mine: true, serverNow: T },
+      DEMOLISH_HOLD_MS + 50,
+      T,
+    );
+    expect(st().selectedPlaced).toBe('m2');
+    expect(st().demolish.kind).toBe('idle');
+  });
+});
+
+describe("someone else's building, and my own landing (012-4 D.1, D.2)", () => {
+  const st = s;
+  const mod = (id: string, kind: 'comms' | 'oxygen' = 'comms', cx = 0, cz = 4) =>
+    ({ id, kind, cx, cz, placedAt: T, reqId: `r${id}` }) as const;
+  const placedMsg = (id: string, version: number, mine = false, kind: 'comms' | 'oxygen' = 'comms') =>
+    ({ type: 'placed', version, module: mod(id, kind), parts: 1, mine, serverNow: T + version }) as const;
+  const text = () => (st().feedback.toast ? toastText(st().feedback.toast!) : null);
+
+  beforeEach(() => {
+    useStore.setState({ placeWait: null, demolish: idleDemolish, selectedPlaced: null });
+    useBuild.setState({ state: initialBuild });
+  });
+
+  it("someone else's placed lands with its toast; a second one while it is up merges into one line", () => {
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().receive(placedMsg('a', 6), 100, T);
+    expect(st().buildFx.map((f) => [f.type, f.module.id, f.mine, f.at])).toEqual([['land', 'a', false, 100]]);
+    expect(text()).toBe('누군가 통신탑을 지었어요');
+    st().receive(placedMsg('b', 7), 1000, T);
+    expect(text()).toBe('누군가 통신탑 2개를 지었어요');
+    // Once that toast is gone, the next one starts over.
+    st().dispatchFeedback({ type: 'tick', now: 1000 + 3000 });
+    st().receive(placedMsg('c', 8, false, 'oxygen'), 5000, T);
+    expect(text()).toBe('누군가 산소 탱크를 지었어요');
+  });
+
+  it('my placed lands too (mine), with no "someone" toast', () => {
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().receive(placedMsg('a', 6, true), 100, T);
+    expect(st().buildFx.map((f) => [f.type, f.mine])).toEqual([['land', true]]);
+    expect(text()).not.toBe('누군가 통신탑을 지었어요');
+  });
+
+  it('a snapshot (join, reconnect) and a duplicate or stale placed play nothing', () => {
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().receive(placedMsg('a', 6), 100, T);
+    st().receive(placedMsg('a', 7), 200, T);
+    st().receive(placedMsg('z', 3), 300, T);
+    st().receive(snapshot({ faults: [], version: 9, placed: [mod('a'), mod('b', 'oxygen', -4, 0)] }), 400, T);
+    expect(st().buildFx.map((f) => f.module.id)).toEqual(['a']);
+  });
+
+  it("someone else's demolished sinks the module it removed, with its toast; mine sinks without one", () => {
+    st().receive(snapshot({ faults: [], placed: [mod('a', 'oxygen'), mod('b', 'comms', -4, 0)] }), 0, T);
+    st().receive({ type: 'demolished', version: 6, id: 'a', parts: 3, refunded: 1, mine: false, serverNow: T }, 100, T);
+    expect(st().buildFx.map((f) => [f.type, f.module.id, f.module.kind, f.mine])).toEqual([
+      ['sink', 'a', 'oxygen', false],
+    ]);
+    expect(text()).toBe('누군가 산소 탱크를 철거했어요');
+    st().dispatchFeedback({ type: 'tick', now: 100 + 3000 });
+    st().receive({ type: 'demolished', version: 7, id: 'b', parts: 4, refunded: 1, mine: true, serverNow: T }, 200, T);
+    expect(st().buildFx.map((f) => [f.type, f.module.id, f.mine])).toEqual([
+      ['sink', 'a', false],
+      ['sink', 'b', true],
+    ]);
+    expect(text()).not.toBe('누군가 통신탑을 철거했어요');
+    // An unknown id removes nothing and plays nothing.
+    st().receive(
+      { type: 'demolished', version: 8, id: 'zz', parts: 4, refunded: 0, mine: false, serverNow: T },
+      300,
+      T,
+    );
+    expect(st().buildFx).toHaveLength(2);
+  });
+});
+
+describe('what was built while I was away (012-4 D.3, R1)', () => {
+  const st = s;
+  const mod = (id: string, placedAt: number) => ({
+    id,
+    kind: 'comms' as const,
+    cx: 0,
+    cz: 4,
+    placedAt,
+    reqId: `r${id}`,
+  });
+  const text = () => (st().feedback.toast ? toastText(st().feedback.toast!) : null);
+
+  beforeEach(() => {
+    useStore.setState({ placeWait: null, demolish: idleDemolish, selectedPlaced: null, loaded: true, settled: true });
+    useBuild.setState({ state: initialBuild });
+  });
+
+  it(`while loading, and for SETTLE_MS after the scene shows, nothing is marked; then the marks and toast come`, () => {
+    vi.useFakeTimers();
+    try {
+      useStore.setState({ loaded: false, settled: false });
+      st().initSeen(T - 500, true);
+      st().receive(snapshot({ faults: [], placed: [mod('b', T - 100)] }), 10, T);
+      expect(freshIds(st().seen, 10)).toEqual([]);
+      expect(text()).toBeNull();
+      st().setLoaded();
+      vi.advanceTimersByTime(SETTLE_MS - 1);
+      expect(Object.keys(st().seen.fresh)).toEqual([]);
+      expect(text()).toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(Object.keys(st().seen.fresh)).toEqual(['b']);
+      expect(text()).toBe('내가 없는 동안 1개가 지어졌어요');
+      // Visible-then-compare (R1): the time waits for the next message.
+      expect(st().seen.lastSeenAt).toBe(T - 500);
+      st().receive({ type: 'parts', version: 6, count: 3, slot: 1, mine: false, serverNow: T + 4000 }, 20, T);
+      expect(st().seen.lastSeenAt).toBe(T + 4000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("back after a visit, the first message is a placed (someone else's or mine): not new, and its own toast (QA #176)", () => {
+    st().initSeen(T - 500, true);
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().setVisible(true, 5);
+    const d = { id: 'd', kind: 'comms' as const, cx: 0, cz: 4, placedAt: T + 6000, reqId: 'rd' };
+    st().receive({ type: 'placed', version: 6, module: d, parts: 1, mine: false, serverNow: T + 6000 }, 10, T);
+    expect(freshIds(st().seen, 10)).toEqual([]);
+    expect(text()).toBe('누군가 통신탑을 지었어요');
+    st().setVisible(false, 20);
+    st().setVisible(true, 30);
+    const e = { id: 'e', kind: 'oxygen' as const, cx: -4, cz: 0, placedAt: T + 7000, reqId: 're' };
+    st().receive({ type: 'placed', version: 7, module: e, parts: 0, mine: true, serverNow: T + 7000 }, 40, T);
+    expect(freshIds(st().seen, 40)).toEqual([]);
+    expect(text()).not.toBe('내가 없는 동안 1개가 지어졌어요');
+  });
+
+  it('the first snapshot marks what is newer than the stored time and says how many, on the server clock only', () => {
+    st().initSeen(T - 500, true);
+    // The socket reports open only after the snapshot is applied: still `connecting` here.
+    useStore.setState({ connection: 'connecting' });
+    // This device's clock is an hour off: it changes nothing.
+    st().receive(
+      snapshot({ faults: [], placed: [mod('old', T - 900), mod('b', T - 100), mod('c', T - 50)] }),
+      10,
+      T + 3_600_000,
+    );
+    expect(freshIds(st().seen, 10)).toEqual(['b', 'c']);
+    expect(text()).toBe('내가 없는 동안 2개가 지어졌어요');
+    expect(st().seen.lastSeenAt).toBe(T);
+  });
+
+  it('hidden while someone builds, then visible: marked and told, the time held until the next message', () => {
+    st().initSeen(T - 500, true);
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().setVisible(false, 100);
+    st().receive(
+      { type: 'placed', version: 6, module: mod('b', T + 1000), parts: 1, mine: false, serverNow: T + 1000 },
+      200,
+      T,
+    );
+    expect(st().seen.lastSeenAt).toBe(T);
+    st().setVisible(true, 300);
+    expect(freshIds(st().seen, 300)).toEqual(['b']);
+    expect(text()).toBe('내가 없는 동안 1개가 지어졌어요');
+    expect(st().seen.lastSeenAt).toBe(T);
+  });
+
+  it('while the socket is down the minute tick and going hidden move nothing', () => {
+    st().initSeen(T - 500, true);
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().receive({ type: 'parts', version: 6, count: 3, slot: 1, mine: false, serverNow: T + 4000 }, 10, T);
+    st().setConnection('reconnecting');
+    st().seenTick(20);
+    st().pageHide();
+    st().setVisible(false, 30);
+    expect(st().seen.lastSeenAt).toBe(T);
+  });
+
+  it('while looking, the minute tick moves the time to the last serverNow received', () => {
+    st().initSeen(T - 500, true);
+    st().receive(snapshot({ faults: [] }), 0, T);
+    st().setConnection('open');
+    st().receive({ type: 'parts', version: 6, count: 3, slot: 1, mine: false, serverNow: T + 4000 }, 10, T);
+    st().seenTick(20);
+    expect(st().seen.lastSeenAt).toBe(T + 4000);
+  });
+});
+
+describe('the build nudge (012-4, #174 playtest 2)', () => {
+  const st = s;
+  const text = () => (st().feedback.toast ? toastText(st().feedback.toast!) : null);
+
+  beforeEach(() => {
+    useStore.setState({
+      nudge: 'idle',
+      buildNudgeAt: null,
+      loaded: true,
+      settled: true,
+      placeWait: null,
+      demolish: idleDemolish,
+    });
+    useBuild.setState({ state: initialBuild });
+  });
+
+  it('after my repair with a part left: the repair toast first, then the nudge and the [건설] glow, once', () => {
+    st().receive(snapshot({ faults: [oxy, { ...gen, id: 'g9' }], parts: 2 }), 0, T);
+    st().setConnection('open');
+    expect(text()).toBeNull();
+    st().receive(repaired(true, { parts: 1 }), 100, T);
+    expect(text()).toBe('내가 고쳤어요 +1');
+    expect(st().buildNudgeAt).toBeNull();
+    st().dispatchFeedback({ type: 'tick', now: 100 + 3000 });
+    expect(text()).toBe(NUDGE_TEXT);
+    expect(st().buildNudgeAt).toBe(100 + 3000);
+    st().dispatchFeedback({ type: 'tick', now: 100 + 6000 });
+    st().receive(repaired(true, { version: 7, faultId: 'g9', moduleId: 'generator', parts: 0 }), 7000, T);
+    st().dispatchFeedback({ type: 'tick', now: 7000 + 3000 });
+    expect(text()).toBeNull();
+    expect(st().buildNudgeAt).toBe(100 + 3000);
+  });
+
+  it('not when building is open, nor with no part left', () => {
+    st().receive(snapshot({ faults: [oxy], parts: 1 }), 0, T);
+    st().setConnection('open');
+    st().receive(repaired(true, { parts: 0 }), 100, T);
+    st().dispatchFeedback({ type: 'tick', now: 100 + 3000 });
+    expect(st().buildNudgeAt).toBeNull();
+    useBuild.getState().dispatch({ type: 'toggle' });
+    st().receive({ type: 'parts', version: 7, count: 1, slot: 1, mine: true, serverNow: T }, 4000, T);
+    st().dispatchFeedback({ type: 'tick', now: 9000 });
+    expect(st().buildNudgeAt).toBeNull();
+  });
+
+  it(`on arrival the nudge waits SETTLE_MS after the scene shows`, () => {
+    vi.useFakeTimers();
+    try {
+      useStore.setState({ loaded: false, settled: false });
+      st().receive(snapshot({ faults: [], parts: 1 }), 0, T);
+      st().setConnection('open');
+      st().setLoaded();
+      vi.advanceTimersByTime(SETTLE_MS - 1);
+      expect(st().nudge).not.toBe('done');
+      expect(text()).toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(text()).toBe(NUDGE_TEXT);
+      expect(st().nudge).toBe('done');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('nothing broken and a part in the store once the link is open: shows without a repair', () => {
+    st().receive(snapshot({ faults: [], parts: 1 }), 0, T);
+    st().setConnection('open');
+    expect(text()).toBe(NUDGE_TEXT);
+    expect(st().nudge).toBe('done');
   });
 });
