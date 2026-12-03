@@ -1,6 +1,6 @@
 import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
-import { Suspense, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { Suspense, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Color,
   BoxGeometry,
@@ -11,15 +11,18 @@ import {
   Quaternion,
   Vector3,
   type BufferGeometry,
+  type Group,
   type InstancedMesh,
 } from 'three';
 import { BUILDABLE_KINDS, type BuildKind, type PlacedModule } from '../../shared/build';
+import { SINK_MS, moverPose, type Pose } from '../buildFx';
 import { selectBlackout, selectPlaced, useStore } from '../store';
 import { BLACKOUT_BODY, RELIGHT_FLASH, placedLit } from './blackout';
 import { SceneErrorBoundary } from './ErrorBoundary';
 import { fillInstances } from './instances';
 import { initMaterial } from './initMaterial';
 import { PALETTE } from './palette';
+import { useReducedMotion } from './useReducedMotion';
 import { onSceneTap } from './sceneTap';
 import { PLINTH_CAPACITY, placedTapBoxes, placedTransform, plinthInstances } from './placed';
 
@@ -46,6 +49,16 @@ const TAP_BOXES = Object.fromEntries(
   ]),
 ) as Record<BuildKind, { part: 'body' | 'margin'; geometry: BoxGeometry }[]>;
 
+/** A placed group that a landing or a demolish moves: its resting height and scale. */
+interface Mover {
+  group: Group;
+  y: number;
+  scale: number;
+}
+
+/** What `PlacedGroup` hands up to be moved, by module id (`null` when it unmounts). */
+type RegisterMover = (id: string, mover: Mover | null) => void;
+
 /** A kind's one material and the colour it dims from. */
 interface KindLook {
   material: MeshStandardMaterial;
@@ -60,8 +73,56 @@ type Looks = Record<BuildKind, KindLook | null>;
  * base modules' one-by-one relight is over.
  */
 export function PlacedModules() {
-  const list = useStore(selectPlaced);
+  const stored = useStore(selectPlaced);
+  const fx = useStore((s) => s.buildFx);
   const blackout = useStore(selectBlackout);
+  // `SINK_MS` after a demolish its module is let go (by `seq`).
+  const [gone, setGone] = useState<ReadonlySet<number>>(new Set());
+  // The modules to draw: the standing ones, plus the demolished ones still sinking.
+  const { list, live } = useMemo(() => {
+    const all = [...stored];
+    for (const f of fx)
+      if (f.type === 'sink' && !gone.has(f.seq) && !all.some((m) => m.id === f.module.id)) all.push(f.module);
+    return { list: all, live: new Set(stored.map((m) => m.id)) };
+  }, [stored, fx, gone]);
+  useEffect(() => {
+    const timers = fx
+      .filter((f) => f.type === 'sink' && !gone.has(f.seq))
+      .map((f) =>
+        setTimeout(
+          // Only seqs still in `fx` are kept, so the set never outgrows the motions list.
+          () => setGone((g) => new Set([...g, f.seq].filter((seq) => fx.some((e) => e.seq === seq)))),
+          Math.max(0, f.at + SINK_MS - performance.now()) + 20,
+        ),
+      );
+    return () => timers.forEach(clearTimeout);
+  }, [fx, gone]);
+  const movers = useRef(new Map<string, Mover>());
+  const pose = useRef<Pose>({ dy: 0, scale: 1 });
+  // `prefers-reduced-motion`: modules appear and go at once (no fall, punch or sink).
+  const reducedMotion = useReducedMotion();
+  const reduced = useRef(reducedMotion);
+  useEffect(() => {
+    reduced.current = reducedMotion;
+  }, [reducedMotion]);
+  // Set by the frame before it walks the movers; `placeMover` is made once, so the walk allocates nothing.
+  const moving = useRef(false);
+  const frameNow = useRef(0);
+  const placeMover = useMemo(
+    () => (mover: Mover, id: string) => {
+      const p = moverPose(useStore.getState().buildFx, id, frameNow.current, reduced.current, pose.current);
+      mover.group.position.y = mover.y + p.dy;
+      mover.group.scale.setScalar(mover.scale * p.scale);
+    },
+    [],
+  );
+  const registerMover = useMemo<RegisterMover>(
+    () => (id, mover) => {
+      if (mover) movers.current.set(id, mover);
+      else movers.current.delete(id);
+    },
+    [],
+  );
   const looks = useRef<Looks>({ oxygen: null, comms: null });
   const register = useMemo(
     () => (kind: BuildKind, look: KindLook) => {
@@ -82,6 +143,15 @@ export function PlacedModules() {
   }, [blackout]);
 
   useFrame((state) => {
+    // Landing and sinking: only the events still in the list, each on its own group.
+    // Every mover while any motion is listed, and once more after the list empties: a module whose
+    // motion was trimmed goes back to rest (`moverPose`).
+    const events = useStore.getState().buildFx;
+    if (events.length > 0 || moving.current) {
+      moving.current = events.length > 0;
+      frameNow.current = performance.now();
+      movers.current.forEach(placeMover);
+    }
     if (edge.current) {
       edge.current = false;
       relightFrom.current = state.clock.elapsedTime;
@@ -102,9 +172,10 @@ export function PlacedModules() {
 
   return (
     <>
-      <Plinths list={list} />
+      {/* A demolished module's plinth goes at once; the module sinks into the ground. */}
+      <Plinths list={stored} />
       {BUILDABLE_KINDS.map((kind) => (
-        <PlacedKind key={kind} kind={kind} list={list} register={register} />
+        <PlacedKind key={kind} kind={kind} list={list} live={live} register={register} registerMover={registerMover} />
       ))}
     </>
   );
@@ -134,7 +205,10 @@ function Plinths({ list }: { list: readonly PlacedModule[] }) {
 interface KindProps {
   kind: BuildKind;
   list: readonly PlacedModule[];
+  /** Ids still in the base: a sinking module takes no taps. */
+  live: ReadonlySet<string>;
   register: (kind: BuildKind, look: KindLook) => void;
+  registerMover: RegisterMover;
 }
 
 /** One kind's modules. Its own Suspense and error boundary: a slow or broken GLB touches nothing else. */
@@ -153,7 +227,7 @@ interface DrawProps extends KindProps {
   mine: readonly PlacedModule[];
 }
 
-function GltfKind({ kind, mine, register }: DrawProps) {
+function GltfKind({ kind, mine, live, register, registerMover }: DrawProps) {
   const { scene } = useGLTF(`/models/${kind}.glb`, DRACO);
   const model = useMemo(() => {
     let found: Mesh | null = null;
@@ -186,7 +260,7 @@ function GltfKind({ kind, mine, register }: DrawProps) {
   return (
     <>
       {mine.map((m) => (
-        <PlacedGroup key={m.id} m={m}>
+        <PlacedGroup key={m.id} m={m} tappable={live.has(m.id)} registerMover={registerMover}>
           <group
             position={model.position as [number, number, number]}
             quaternion={model.quaternion as [number, number, number, number]}
@@ -207,7 +281,7 @@ function GltfKind({ kind, mine, register }: DrawProps) {
 }
 
 /** A plain cylinder when the model does not load. */
-function FallbackKind({ kind, mine, register }: DrawProps) {
+function FallbackKind({ kind, mine, live, register, registerMover }: DrawProps) {
   const look = useMemo(() => {
     const material = new MeshStandardMaterial({ color: FALLBACK_COLOR });
     initMaterial(material);
@@ -217,7 +291,7 @@ function FallbackKind({ kind, mine, register }: DrawProps) {
   return (
     <>
       {mine.map((m) => (
-        <PlacedGroup key={m.id} m={m}>
+        <PlacedGroup key={m.id} m={m} tappable={live.has(m.id)} registerMover={registerMover}>
           <mesh
             position={[0, 0.5, 0]}
             geometry={FALLBACK_GEOMETRY}
@@ -232,24 +306,38 @@ function FallbackKind({ kind, mine, register }: DrawProps) {
   );
 }
 
-function PlacedGroup({ m, children }: { m: PlacedModule; children: ReactNode }) {
+interface GroupProps {
+  m: PlacedModule;
+  tappable: boolean;
+  registerMover: RegisterMover;
+  children: ReactNode;
+}
+
+function PlacedGroup({ m, tappable, registerMover, children }: GroupProps) {
   const t = placedTransform(m);
+  const group = useRef<Group>(null);
+  useLayoutEffect(() => {
+    if (!group.current) return;
+    registerMover(m.id, { group: group.current, y: t.y, scale: t.scale });
+    return () => registerMover(m.id, null);
+  }, [m.id, t.y, t.scale, registerMover]);
   return (
     <>
-      <group position={[t.x, t.y, t.z]} scale={t.scale} rotation-y={t.rotationY}>
+      <group ref={group} position={[t.x, t.y, t.z]} scale={t.scale} rotation-y={t.rotationY}>
         {children}
       </group>
-      {TAP_BOXES[m.kind].map((box) => (
-        <mesh
-          key={box.part}
-          visible={false}
-          position={[t.x, 0, t.z]}
-          geometry={box.geometry}
-          material={TAP_MATERIAL}
-          userData={{ placedId: m.id, part: box.part }}
-          onClick={onSceneTap}
-        />
-      ))}
+      {tappable &&
+        TAP_BOXES[m.kind].map((box) => (
+          <mesh
+            key={box.part}
+            visible={false}
+            position={[t.x, 0, t.z]}
+            geometry={box.geometry}
+            material={TAP_MATERIAL}
+            userData={{ placedId: m.id, part: box.part }}
+            onClick={onSceneTap}
+          />
+        ))}
     </>
   );
 }

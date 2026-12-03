@@ -4,7 +4,7 @@
  * Pure reducer; `buildStore.ts` holds it and `BuildUi.tsx` / `scene/BuildGhost.tsx` read it.
  */
 import { MAX_PLACED, isBuildableCell, type BuildKind, type Cell, type PlaceVerdict } from '../../shared/build';
-import { TRAY_RESERVE_PX } from './buildGesture';
+import { TRAY_RESERVE_PX, inCancelBand, type Pt } from './buildGesture';
 
 /** A ghost on a cell. */
 export interface Ghost {
@@ -25,13 +25,22 @@ export interface BuildState {
   drag: BuildDrag | null;
   /** The ghost left after a drop, waiting for [짓기] or [취소]. Hidden (not dropped) while a new drag runs. */
   ghost: Ghost | null;
-  /** `끌어서 놓아요` over the tray. */
+  /** `끌어서 놓아요` over the tray, until a drag starts (#176 playtest: a timer hid it too soon). */
   hint: boolean;
+  /** Why the last new drag did not land (`missReason`), shown over the tray for `MISS_MS`. */
+  miss: string | null;
   /** The tray has been opened once in this page: the first-open hint is spent. */
   hintSeen: boolean;
 }
 
-export const initialBuild: BuildState = { open: false, drag: null, ghost: null, hint: false, hintSeen: false };
+export const initialBuild: BuildState = {
+  open: false,
+  drag: null,
+  ghost: null,
+  hint: false,
+  hintSeen: false,
+  miss: null,
+};
 
 export type BuildEvent =
   /** [건설]: opens (the first time with the hint), or closes and forgets the drag and the ghost. */
@@ -47,31 +56,31 @@ export type BuildEvent =
   /** The cell under the aim (new) or the relative point (move), null when there is none. */
   | { type: 'aim'; cell: Cell | null }
   /** The finger let go: `releaseOutcome` for a new drag; a move always stays where it is. */
-  | { type: 'release'; outcome: 'drop' | 'cancel' }
+  | { type: 'release'; outcome: 'drop' | 'cancel'; miss?: string | null }
   /** [취소] on the resting ghost. */
   | { type: 'discard' }
   /** A tile tapped without dragging (R6). */
   | { type: 'shortTap' }
-  /** The hint's time is up, or a drag began. */
-  | { type: 'hintDone' };
+  /** The miss line's time is up. */
+  | { type: 'missDone' };
 
 export function reduceBuild(state: BuildState, event: BuildEvent): BuildState {
   if (event.type === 'toggle') {
-    if (state.open) return { ...state, open: false, drag: null, ghost: null, hint: false };
+    if (state.open) return { ...state, open: false, drag: null, ghost: null, hint: false, miss: null };
     return { ...state, open: true, hint: !state.hintSeen, hintSeen: true };
   }
   if (!state.open) return state;
   switch (event.type) {
     case 'close':
-      return { ...state, open: false, drag: null, ghost: null, hint: false };
+      return { ...state, open: false, drag: null, ghost: null, hint: false, miss: null };
     case 'clear':
       return state.drag || state.ghost ? { ...state, drag: null, ghost: null } : state;
     case 'dragStart':
       if (state.drag) return state;
-      return { ...state, hint: false, drag: { mode: 'new', kind: event.kind, cell: null } };
+      return { ...state, hint: false, miss: null, drag: { mode: 'new', kind: event.kind, cell: null } };
     case 'regrab':
       if (state.drag || !state.ghost) return state;
-      return { ...state, drag: { mode: 'move', kind: state.ghost.kind, cell: state.ghost.cell } };
+      return { ...state, miss: null, drag: { mode: 'move', kind: state.ghost.kind, cell: state.ghost.cell } };
     case 'aim': {
       const d = state.drag;
       if (!d) return state;
@@ -88,14 +97,14 @@ export function reduceBuild(state: BuildState, event: BuildEvent): BuildState {
       if (!d) return state;
       if (d.mode === 'move') return { ...state, drag: null, ghost: { kind: d.kind, cell: d.cell } };
       if (event.outcome === 'drop' && d.cell) return { ...state, drag: null, ghost: { kind: d.kind, cell: d.cell } };
-      return { ...state, drag: null };
+      return { ...state, drag: null, miss: event.miss ?? null };
     }
     case 'discard':
       return state.ghost ? { ...state, ghost: null } : state;
     case 'shortTap':
       return { ...state, hint: true };
-    case 'hintDone':
-      return state.hint ? { ...state, hint: false } : state;
+    case 'missDone':
+      return state.miss ? { ...state, miss: null } : state;
   }
 }
 
@@ -132,6 +141,48 @@ export function gridShown(state: BuildState): boolean {
 }
 
 /** Why a ghost is red, one line (C.3); null for `ok` and for `invalid` (no ghost is drawn then). */
+/** How long a miss line stays (ms). */
+export const MISS_MS = 2500;
+/** A new drag let go where there is no cell to build on. */
+export const MISS_OFF_CELL = '빛나는 칸 위에 놓아요';
+
+/**
+ * Why a new drag let go did not land (#176 playtest: "nothing happened"), or null: a drop that counts,
+ * a deliberate cancel on the band, or a `pointercancel` say nothing. Off the canvas or off the table:
+ * `MISS_OFF_CELL`; on a red cell: its `verdictText`.
+ */
+export function missReason(input: {
+  finger: Pt;
+  inCanvas: boolean;
+  bandTop: number;
+  cancelled: boolean;
+  cell: Cell | null;
+  verdict: PlaceVerdict | null;
+}): string | null {
+  if (input.cancelled || inCancelBand(input.finger, input.bandTop)) return null;
+  if (!input.inCanvas || input.cell === null || input.verdict === null) return MISS_OFF_CELL;
+  return input.verdict === 'ok' ? null : (verdictText(input.verdict) ?? MISS_OFF_CELL);
+}
+
+export interface SlotLine {
+  text: string;
+  /** Tapping it closes the tray and pings the piece (`trayNotice`'s no-parts line). */
+  fetch: boolean;
+}
+
+/** The one line over the tray: the tray notice, then a miss, then the hint, then the resting ghost's reason. */
+export function slotLine(input: {
+  notice: SlotLine | null;
+  miss: string | null;
+  hint: boolean;
+  resting: string | null;
+}): SlotLine | null {
+  if (input.notice) return input.notice;
+  if (input.miss) return { text: input.miss, fetch: false };
+  if (input.hint) return { text: '끌어서 놓아요', fetch: false };
+  return input.resting ? { text: input.resting, fetch: false } : null;
+}
+
 export function verdictText(verdict: PlaceVerdict): string | null {
   switch (verdict) {
     case 'occupied':
@@ -192,6 +243,17 @@ export function cleanupFor(prev: BuildWatch, next: BuildWatch): 'close' | 'clear
 export const TOGGLE_RESERVE_PX = 104;
 /** The one-line slot over the open tray (`.build-slot`: 6 px gap + a pill up to 44 px tall) and air. */
 export const SLOT_LINE_PX = 52;
+
+/** Least air between the bottom stack and the left edge (neon #176). */
+export const STACK_SIDE_PX = 12;
+
+/**
+ * The bottom hint `고장 난 모듈을 눌러 보세요` in the stack: never while building is open, and on a
+ * phone not while a toast is up, so the narrow row left of [건설] holds one line (neon #176).
+ */
+export function hintInStack(input: { hint: boolean; buildOpen: boolean; toast: boolean; phone: boolean }): boolean {
+  return input.hint && !input.buildOpen && !(input.phone && input.toast);
+}
 
 /**
  * Extra padding of the bottom stack (C.1, C.5): above the tray and its one-line slot while building is open, clear of the

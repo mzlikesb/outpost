@@ -7,7 +7,10 @@ import { actOnTap, pieceOnScreen } from '../scene/sceneTap';
 import { tapTarget } from '../scene/tapPick';
 import { selectBlackout, selectCanBuild, selectPlaced, useStore } from '../store';
 import {
+  MISS_MS,
   TILE_COST,
+  missReason,
+  slotLine,
   buildToggleShown,
   cleanupFor,
   dragLineCell,
@@ -16,6 +19,7 @@ import {
   verdictText,
   type BuildWatch,
 } from './build';
+import { NUDGE_GLOW_MS } from '../buildNudge';
 import { useBuild } from './buildStore';
 import {
   BAND_HEIGHT_PX,
@@ -26,6 +30,7 @@ import {
   buildInsets,
   chipRects,
   dragStarted,
+  flickDrag,
   inCancelBand,
   regrabHit,
   regrabPoint,
@@ -40,7 +45,6 @@ import './build.css';
 let clickArmedAt: number | null = null;
 
 const KINDS: readonly BuildKind[] = ['oxygen', 'comms'];
-const HINT_MS = 2500;
 /** How long a cancelled tile's spring-back plays (`build.css`). */
 const SPRING_MS = 250;
 
@@ -53,6 +57,18 @@ function liveVerdict(kind: BuildKind, cell: { cx: number; cz: number }) {
 function pickCell(p: Pt) {
   const g = buildBridge.pick(p.x, p.y);
   return g ? snapToCell(g.x, g.z) : null;
+}
+
+/** True for `NUDGE_GLOW_MS` after the build nudge showed (`buildNudgeAt`, `performance.now()`). */
+function useNudgeGlow(nudgeAt: number | null): boolean {
+  // The nudge whose glow is over (by its time), so no setState runs during render or straight in an effect.
+  const [over, setOver] = useState<number | null>(null);
+  useEffect(() => {
+    if (nudgeAt === null) return;
+    const id = setTimeout(() => setOver(nudgeAt), Math.max(0, nudgeAt + NUDGE_GLOW_MS - performance.now()));
+    return () => clearTimeout(id);
+  }, [nudgeAt]);
+  return nudgeAt !== null && over !== nudgeAt;
 }
 
 const readViewport = () => ({ w: document.documentElement.clientWidth, h: document.documentElement.clientHeight });
@@ -72,7 +88,7 @@ function useViewport() {
  * resting ghost's [짓기]/[취소]. [짓기] sends the one `place` (`store.sendPlace`); the answer comes back through the store.
  */
 export function BuildUi() {
-  const { open, drag, ghost, hint } = useBuild((s) => s.state);
+  const { open, drag, ghost, hint, miss } = useBuild((s) => s.state);
   const dispatch = useBuild((s) => s.dispatch);
   const canBuild = useStore(selectCanBuild);
   const loaded = useStore((s) => s.loaded);
@@ -83,6 +99,8 @@ export function BuildUi() {
   const parts = useStore((s) => s.sync.base?.parts ?? 0);
   const placed = useStore(selectPlaced);
   const blackout = useStore(selectBlackout);
+  const nudgeAt = useStore((s) => s.buildNudgeAt);
+  const glow = useNudgeGlow(nudgeAt);
   const safe = useSafeBottom();
   const vp = useViewport();
   const insets = useMemo(() => buildInsets(vp.w, vp.h, safe), [vp.w, vp.h, safe]);
@@ -118,11 +136,12 @@ export function BuildUi() {
     };
   }, []);
 
+  // A missed drop's line goes after `MISS_MS`; the hint stays until a drag starts.
   useEffect(() => {
-    if (!hint) return;
-    const t = setTimeout(() => dispatch({ type: 'hintDone' }), HINT_MS);
+    if (!miss) return;
+    const t = setTimeout(() => dispatch({ type: 'missDone' }), MISS_MS);
     return () => clearTimeout(t);
-  }, [hint, dispatch]);
+  }, [miss, dispatch]);
 
   // The click after a drag ends is not a tap on the scene (QA #172).
   useEffect(() => {
@@ -258,23 +277,36 @@ export function BuildUi() {
       if (ev.pointerId !== id) return;
       end();
       const store = useBuild.getState();
-      if (!started) return store.dispatch({ type: 'shortTap' });
-      clickArmedAt = performance.now();
-      const d = store.state.drag;
-      if (!d) return;
       const finger = { x: ev.clientX, y: ev.clientY };
+      // A quick flick with no move in between is a drag all the same (#176 playtest).
+      const flick = ev.type === 'pointerup' && flickDrag(started, start, finger);
+      if (flick) store.dispatch({ type: 'dragStart', kind });
+      if (!started && !flick) return store.dispatch({ type: 'shortTap' });
+      clickArmedAt = performance.now();
+      // Judge at the release point: the last move may be a while back.
+      if (ev.type === 'pointerup') store.dispatch({ type: 'aim', cell: pickCell(aimPoint(finger, type)) });
+      const d = useBuild.getState().state.drag;
+      if (!d) return;
       const r = buildBridge.canvas?.getBoundingClientRect();
       const inCanvas = !!r && finger.x >= r.left && finger.x <= r.right && finger.y >= r.top && finger.y <= r.bottom;
+      const verdict = d.cell ? liveVerdict(d.kind, d.cell) : null;
       const outcome =
         ev.type === 'pointercancel'
           ? 'cancel'
-          : releaseOutcome({
+          : releaseOutcome({ finger, inCanvas, bandTop: insetsRef.current.bandTop, verdict });
+      // Why it did not land, over the tray (#176 playtest: "nothing happened").
+      const why =
+        outcome === 'cancel'
+          ? missReason({
               finger,
               inCanvas,
               bandTop: insetsRef.current.bandTop,
-              verdict: d.cell ? liveVerdict(d.kind, d.cell) : null,
-            });
-      store.dispatch({ type: 'release', outcome });
+              cancelled: ev.type === 'pointercancel',
+              cell: d.cell,
+              verdict,
+            })
+          : null;
+      store.dispatch({ type: 'release', outcome, miss: why });
       // A cancelled drag: the tile springs back into the tray.
       if (outcome === 'cancel') {
         setSpring(kind);
@@ -289,10 +321,7 @@ export function BuildUi() {
   const newDrag = drag?.mode === 'new';
   const restingVerdict = resting && ghost ? verdictText(liveVerdict(ghost.kind, ghost.cell)) : null;
   const dragVerdict = drag?.cell ? verdictText(liveVerdict(drag.kind, drag.cell)) : null;
-  const slot =
-    notice ??
-    (hint ? { text: '끌어서 놓아요', fetch: false } : null) ??
-    (restingVerdict ? { text: restingVerdict, fetch: false } : null);
+  const slot = slotLine({ notice, miss, hint, resting: restingVerdict });
 
   return (
     <>
@@ -300,7 +329,7 @@ export function BuildUi() {
         <button
           type="button"
           // A panel covers the bottom row on a phone only; on a wide screen [건설] stays and closes it (#174 playtest).
-          className={`build-toggle${open ? ' is-on' : ''}${panel ? ' has-panel' : ''}`}
+          className={`build-toggle${open ? ' is-on' : ''}${panel ? ' has-panel' : ''}${glow && !open ? ' is-nudge' : ''}`}
           aria-pressed={open}
           disabled={!canBuild}
           onClick={toggle}

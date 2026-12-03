@@ -11,6 +11,8 @@ import { OVERVIEW_START } from './layout';
 import { LabelPlanProvider } from './fx/LabelPlanProvider';
 import { Lighting } from './Lighting';
 import { Module } from './Module';
+import { BuildFx } from './BuildFx';
+import { FreshMarks } from './FreshMarks';
 import { PlacedModules } from './PlacedModules';
 import { PartPiece } from './PartPiece';
 import { PresenceLights } from './PresenceLights';
@@ -78,6 +80,8 @@ export function BaseCanvas() {
           ))}
         </LabelPlanProvider>
         <PlacedModules />
+        <BuildFx />
+        <FreshMarks />
         <BuildGhost />
         <PresenceLights />
         <PartPiece />

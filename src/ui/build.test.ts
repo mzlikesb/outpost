@@ -15,6 +15,12 @@ import {
   SLOT_LINE_PX,
   trayNotice,
   verdictText,
+  missReason,
+  slotLine,
+  hintInStack,
+  STACK_SIDE_PX,
+  MISS_MS,
+  MISS_OFF_CELL,
   type BuildEvent,
   type BuildState,
   type BuildWatch,
@@ -205,13 +211,80 @@ describe('re-drag of the resting ghost (C.4)', () => {
   });
 });
 
-describe('short tap hint (R6)', () => {
-  it('a short tap shows the hint, hintDone hides it', () => {
-    const opened = run([{ type: 'toggle' }, { type: 'hintDone' }]);
-    expect(opened.hint).toBe(false);
-    const tapped = reduceBuild(opened, { type: 'shortTap' });
+describe('the hint stays until a drag starts (#176 playtest)', () => {
+  it('the first-open hint has no timer: aims, discards and other events leave it; a drag start ends it', () => {
+    const opened = run([{ type: 'toggle' }, { type: 'discard' }, { type: 'aim', cell: A }, { type: 'missDone' }]);
+    expect(opened.hint).toBe(true);
+    expect(reduceBuild(opened, { type: 'dragStart', kind: 'comms' }).hint).toBe(false);
+  });
+
+  it('a short tap shows it again, until the next drag start', () => {
+    const dragged = run([
+      { type: 'toggle' },
+      { type: 'dragStart', kind: 'comms' },
+      { type: 'release', outcome: 'cancel' },
+    ]);
+    expect(dragged.hint).toBe(false);
+    const tapped = reduceBuild(dragged, { type: 'shortTap' });
     expect(tapped.hint).toBe(true);
-    expect(reduceBuild(tapped, { type: 'hintDone' }).hint).toBe(false);
+    expect(run([{ type: 'missDone' }, { type: 'discard' }], tapped).hint).toBe(true);
+    expect(reduceBuild(tapped, { type: 'dragStart', kind: 'oxygen' }).hint).toBe(false);
+  });
+});
+
+describe('a drop that missed says why (#176 playtest)', () => {
+  const at = { finger: { x: 100, y: 300 }, inCanvas: true, bandTop: 700, cancelled: false };
+
+  it('off a cell (or off the canvas): "놓을 칸" line; on a red cell: its reason', () => {
+    expect(missReason({ ...at, cell: null, verdict: null })).toBe(MISS_OFF_CELL);
+    expect(missReason({ ...at, inCanvas: false, cell: A, verdict: 'ok' })).toBe(MISS_OFF_CELL);
+    expect(missReason({ ...at, cell: A, verdict: 'occupied' })).toBe('이미 지은 곳이에요');
+    expect(missReason({ ...at, cell: A, verdict: 'noParts' })).toBe('부품을 먼저 주워요');
+  });
+
+  it('no line for a drop that counted, a cancel on the band (top edge included) or a pointercancel', () => {
+    expect(missReason({ ...at, cell: A, verdict: 'ok' })).toBeNull();
+    expect(missReason({ ...at, finger: { x: 100, y: 700 }, cell: null, verdict: null })).toBeNull();
+    expect(missReason({ ...at, finger: { x: 100, y: 699 }, cell: null, verdict: null })).toBe(MISS_OFF_CELL);
+    expect(missReason({ ...at, cancelled: true, cell: null, verdict: null })).toBeNull();
+  });
+
+  it('the reducer keeps the line after a cancelled new drag until missDone, a new drag or closing', () => {
+    const missed = run([
+      { type: 'toggle' },
+      { type: 'dragStart', kind: 'comms' },
+      { type: 'release', outcome: 'cancel', miss: MISS_OFF_CELL },
+    ]);
+    expect(missed.miss).toBe(MISS_OFF_CELL);
+    expect(reduceBuild(missed, { type: 'missDone' }).miss).toBeNull();
+    expect(reduceBuild(missed, { type: 'dragStart', kind: 'comms' }).miss).toBeNull();
+    expect(reduceBuild(missed, { type: 'toggle' }).miss).toBeNull();
+    const dropped = run(
+      [
+        { type: 'dragStart', kind: 'comms' },
+        { type: 'aim', cell: A },
+        { type: 'release', outcome: 'drop' },
+      ],
+      missed,
+    );
+    expect(dropped.miss).toBeNull();
+  });
+
+  it('shows for a couple of seconds', () => {
+    expect(MISS_MS).toBeGreaterThanOrEqual(2000);
+    expect(MISS_MS).toBeLessThanOrEqual(3000);
+  });
+
+  it("the slot line: tray notice, then the miss, then the hint, then the resting ghost's reason", () => {
+    const notice = { text: '부품을 먼저 주워요', fetch: true };
+    expect(slotLine({ notice, miss: 'x', hint: true, resting: 'y' })).toBe(notice);
+    expect(slotLine({ notice: null, miss: 'x', hint: true, resting: 'y' })).toEqual({ text: 'x', fetch: false });
+    expect(slotLine({ notice: null, miss: null, hint: true, resting: 'y' })).toEqual({
+      text: '끌어서 놓아요',
+      fetch: false,
+    });
+    expect(slotLine({ notice: null, miss: null, hint: false, resting: 'y' })).toEqual({ text: 'y', fetch: false });
+    expect(slotLine({ notice: null, miss: null, hint: false, resting: null })).toBeNull();
   });
 });
 
@@ -353,5 +426,25 @@ describe('[건설] waits for the base (#174 playtest: it showed alone over the l
     expect(buildToggleShown({ loaded: false, hasBase: true, dragging: false })).toBe(false);
     expect(buildToggleShown({ loaded: true, hasBase: true, dragging: false })).toBe(true);
     expect(buildToggleShown({ loaded: true, hasBase: true, dragging: true })).toBe(false);
+  });
+});
+
+describe('the bottom hint beside [건설] on a phone (neon #176)', () => {
+  const base = { hint: true, buildOpen: false, toast: false, phone: true };
+  it('a phone hides the hint while a toast is up (one line, not the same ask twice)', () => {
+    expect(hintInStack({ ...base, toast: true })).toBe(false);
+    expect(hintInStack(base)).toBe(true);
+  });
+
+  it('a wide screen keeps both; building open or no hint hides it', () => {
+    expect(hintInStack({ ...base, phone: false, toast: true })).toBe(true);
+    expect(hintInStack({ ...base, buildOpen: true })).toBe(false);
+    expect(hintInStack({ ...base, hint: false })).toBe(false);
+  });
+
+  it('the stack keeps at least 12 px from the left edge and from [건설]', () => {
+    expect(STACK_SIDE_PX).toBeGreaterThanOrEqual(12);
+    // [건설]: 16 px from the right, at least 72 px wide; the stack's right padding leaves 12 px more.
+    expect(stackPad({ buildOpen: false, toggleShown: true }).right).toBeGreaterThanOrEqual(16 + 72 + 12);
   });
 });

@@ -3,6 +3,7 @@ import {
   AIM_OFFSET_PX,
   BAND_HEIGHT_PX,
   CHIP_GAP,
+  DRAG_START_PX,
   CHIP_H,
   CHIP_LIFT,
   CHIP_ROW_W,
@@ -13,6 +14,7 @@ import {
   TRAY_RESERVE_PX,
   CLICK_SWALLOW_MS,
   aimOffset,
+  flickDrag,
   swallowClick,
   aimPoint,
   buildInsets,
@@ -170,5 +172,18 @@ describe('swallowClick (QA #172: a mouse drag ending over a module opened its pa
   it('lets a later click through, and nothing is armed without a drag', () => {
     expect(swallowClick(1000, 1000 + CLICK_SWALLOW_MS + 1)).toBe(false);
     expect(swallowClick(null, 1000)).toBe(false);
+  });
+});
+
+describe('a quick flick with no move in between (#176 playtest)', () => {
+  const start = { x: 100, y: 700 };
+  it('a release DRAG_START_PX or more away is a drag even without a move; under it is a tap', () => {
+    expect(flickDrag(false, start, { x: 100, y: 700 - DRAG_START_PX })).toBe(true);
+    expect(flickDrag(false, start, { x: 100, y: 700 - (DRAG_START_PX - 0.5) })).toBe(false);
+    expect(flickDrag(false, start, { x: 400, y: 200 })).toBe(true);
+  });
+
+  it('a drag that already started is not a new flick', () => {
+    expect(flickDrag(true, start, { x: 400, y: 200 })).toBe(false);
   });
 });
