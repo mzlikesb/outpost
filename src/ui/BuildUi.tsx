@@ -5,7 +5,16 @@ import { buildBridge } from '../scene/buildBridge';
 import { actOnTap, pieceOnScreen } from '../scene/sceneTap';
 import { tapTarget } from '../scene/tapPick';
 import { selectBlackout, selectCanBuild, selectPlaced, useStore } from '../store';
-import { cleanupFor, dragLineCell, trayMeta, trayNotice, verdictText, type BuildWatch } from './build';
+import {
+  TILE_COST,
+  buildToggleShown,
+  cleanupFor,
+  dragLineCell,
+  trayMeta,
+  trayNotice,
+  verdictText,
+  type BuildWatch,
+} from './build';
 import { useBuild } from './buildStore';
 import {
   BAND_HEIGHT_PX,
@@ -65,6 +74,8 @@ export function BuildUi() {
   const { open, drag, ghost, hint } = useBuild((s) => s.state);
   const dispatch = useBuild((s) => s.dispatch);
   const canBuild = useStore(selectCanBuild);
+  const loaded = useStore((s) => s.loaded);
+  const hasBase = useStore((s) => s.sync.base !== null);
   const panel = useStore((s) => s.selected !== null || s.historyOpen || s.selectedPlaced !== null);
   const waiting = useStore((s) => s.placeWait !== null);
   const [spring, setSpring] = useState<BuildKind | null>(null);
@@ -286,15 +297,16 @@ export function BuildUi() {
 
   return (
     <>
-      {!panel && !drag && (
+      {buildToggleShown({ loaded, hasBase, dragging: drag !== null }) && (
         <button
           type="button"
-          className={`build-toggle${open ? ' is-on' : ''}`}
+          // A panel covers the bottom row on a phone only; on a wide screen [건설] stays and closes it (#174 playtest).
+          className={`build-toggle${open ? ' is-on' : ''}${panel ? ' has-panel' : ''}`}
           aria-pressed={open}
           disabled={!canBuild}
           onClick={toggle}
         >
-          건설
+          {open ? '닫기' : '건설'}
         </button>
       )}
       {open && (
@@ -311,6 +323,7 @@ export function BuildUi() {
             >
               <KindIcon kind={kind} />
               <span>{moduleName(kind)}</span>
+              <span className="build-cost">{TILE_COST}</span>
             </button>
           ))}
         </div>
@@ -380,7 +393,7 @@ export function BuildUi() {
 /** Single-colour silhouettes drawn in code: a squat capsule tank, a mast with a dish. */
 function KindIcon({ kind }: { kind: BuildKind }) {
   return (
-    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true" fill="currentColor">
+    <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" fill="currentColor">
       {kind === 'oxygen' ? (
         <>
           <rect x="4" y="11" width="24" height="15" rx="7.5" />

@@ -88,7 +88,7 @@ export interface Store {
   pickup: Pickup;
   /** The ring ping on the piece, and one waiting for the next piece (B.4). */
   partPing: PartPing;
-  /** `부품이 없어요 — 조각을 주워요` under the repair button (B.5). Goes once the store has a part or the selection moves. */
+  /** `부품이 없어요 — 바닥의 부품을 주워요` under the repair button (B.5). Goes once the store has a part or the selection moves. */
   partsNotice: boolean;
   /** The chip's `+1` / `-1` (009-2 playtest): a `parts` or a `repaired` that moved the store count. */
   chipFx: ChipFx;

@@ -99,9 +99,20 @@ export function reduceBuild(state: BuildState, event: BuildEvent): BuildState {
   }
 }
 
-/** The tray's small line (C.1): what one build costs, and how many stand base-wide. */
+/** The tray's small line (C.1): how many modules stand base-wide, in words (#174 playtest). */
 export function trayMeta(placedCount: number): string {
-  return `부품 1 · ${placedCount}/${MAX_PLACED}`;
+  return `지은 모듈 ${placedCount}/${MAX_PLACED}`;
+}
+
+/** Under each tile's name: what one build takes from the store (#174 playtest). */
+export const TILE_COST = '부품 1개';
+
+/**
+ * [건설] shows once the scene has loaded and the first snapshot is in (#174 playtest: it stood alone
+ * over the loading screen), and hides while a ghost is dragged.
+ */
+export function buildToggleShown(input: { loaded: boolean; hasBase: boolean; dragging: boolean }): boolean {
+  return input.loaded && input.hasBase && !input.dragging;
 }
 
 /** The cell the finger-to-ghost line of a new drag points at: the ghost's, so the line hides with it. */

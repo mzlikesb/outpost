@@ -127,7 +127,7 @@ export function connectionLabel(status: ConnectionStatus): string | null {
  */
 export function healthyLine(base: { faulted: boolean; parts?: number } | null): string | null {
   if (!base || base.faulted) return null;
-  if (base.parts !== undefined && base.parts < PARTS_CAP) return '기지 정상 · 조각을 주워 부품을 모아 두세요';
+  if (base.parts !== undefined && base.parts < PARTS_CAP) return '기지 정상 · 부품을 주워 모아 두세요';
   return '기지 정상 · 고장이 나면 이 화면에 떠요';
 }
 
@@ -180,7 +180,7 @@ export function partsChip(parts: number): { text: string; short: string; full: b
 export const PARTS_NEEDED_LINE = '수리에 부품 1개가 필요해요';
 
 /** Every way of running out of parts at the repair says this (plan 009 B.5). */
-export const NO_PARTS_NOTICE = '부품이 없어요 — 조각을 주워요';
+export const NO_PARTS_NOTICE = '부품이 없어요 — 바닥의 부품을 주워요';
 
 /**
  * The repair button (plan 009 B.4). `repair`: hold to repair, `꾹 눌러 수리 (1초 · 부품 1)` (and the
