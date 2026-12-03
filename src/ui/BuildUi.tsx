@@ -157,6 +157,8 @@ export function BuildUi() {
         ev.stopPropagation();
         end();
         if (!started) {
+          // The click that follows would reach R3F with the hits of an older press (#172): eat it too.
+          clickArmedAt = performance.now();
           const el = buildBridge.canvas;
           if (el && ev.type === 'pointerup') {
             actOnTap(

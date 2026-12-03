@@ -245,9 +245,11 @@ export const useStore = create<Store>((set, get) => ({
     const place = reducePlace(placeWait, { type: 'message', msg });
     if (place.outcome && placeWait) feedback = announcePlace(feedback, place.outcome, placeWait.kind, now);
     placeWait = place.wait;
+    const tearId = demolish.kind === 'idle' ? null : demolish.id;
     const tear = reduceDemolish(demolish, { type: 'message', msg });
     demolish = tear.ui;
-    if (tear.outcome) ({ feedback, selectedPlaced } = announceDemolish(feedback, selectedPlaced, tear.outcome, now));
+    if (tear.outcome && tearId !== null)
+      ({ feedback, selectedPlaced } = announceDemolish(feedback, selectedPlaced, tearId, tear.outcome, now));
     if (selectedPlaced !== null && sync.base && !sync.base.placed.some((p) => p.id === selectedPlaced)) {
       if (!(msg.type === 'demolished' && msg.mine) && tear.outcome !== 'gone') {
         feedback = reduceFeedback(feedback, { type: 'note', text: '누군가 먼저 철거했어요', now });
@@ -385,7 +387,8 @@ export const useStore = create<Store>((set, get) => ({
     if (r.ui !== prev.demolish) patch.demolish = r.ui;
     if (r.outcome) {
       const now = performance.now();
-      const out = announceDemolish(prev.feedback, prev.selectedPlaced, r.outcome, now);
+      const tearId = prev.demolish.kind === 'idle' ? '' : prev.demolish.id;
+      const out = announceDemolish(prev.feedback, prev.selectedPlaced, tearId, r.outcome, now);
       if (out.feedback !== prev.feedback) patch.feedback = out.feedback;
       if (out.selectedPlaced !== prev.selectedPlaced) patch.selectedPlaced = out.selectedPlaced;
     }
@@ -434,18 +437,27 @@ function announcePlace(feedback: FeedbackState, outcome: PlaceOutcome, kind: Bui
   return text ? reduceFeedback(feedback, { type: 'note', text, now }) : feedback;
 }
 
-/** Says what a demolish answer means: a toast line, and the panel closes once the module is gone. */
+/**
+ * Says what a demolish answer about module `id` means: a toast line, and that module's panel closes
+ * once it is gone. Another module's open panel stays (#174 QA).
+ */
 function announceDemolish(
   feedback: FeedbackState,
   selectedPlaced: string | null,
+  id: string,
   outcome: DemolishOutcome,
   now: number,
 ): { feedback: FeedbackState; selectedPlaced: string | null } {
   const text = demolishOutcomeText(outcome);
   return {
     feedback: text ? reduceFeedback(feedback, { type: 'note', text, now }) : feedback,
-    selectedPlaced: demolishClosesPanel(outcome) ? null : selectedPlaced,
+    selectedPlaced: demolishClosesPanel(outcome) && selectedPlaced === id ? null : selectedPlaced,
   };
+}
+
+/** The demolish hold or wait as module `id`'s panel shows it: idle when it is about another module. */
+export function selectDemolishFor(s: Store, id: string | null): DemolishUi {
+  return id !== null && s.demolish.kind !== 'idle' && s.demolish.id === id ? s.demolish : idleDemolish;
 }
 
 /** Feeds a link, tick or incompatible event to the place wait. */

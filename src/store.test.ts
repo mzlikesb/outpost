@@ -23,6 +23,7 @@ import {
   selectPartsChip,
   selectReady,
   selectServerNow,
+  selectDemolishFor,
   setClientSender,
   useStore,
 } from './store';
@@ -837,5 +838,32 @@ describe('building over the wire (012-3b C.5, C.6)', () => {
     expect(st().chipFx).toMatchObject({ seq: seq + 1, delta: -1 });
     st().receive({ type: 'demolished', version: 7, id: 'm1', parts: 2, refunded: 1, mine: false, serverNow: T }, 20, T);
     expect(st().chipFx).toMatchObject({ seq: seq + 2, delta: 1 });
+  });
+});
+
+describe('demolish state belongs to one module (#174 QA)', () => {
+  const st = s;
+  const mod = (id: string, cx: number) => ({ id, kind: 'comms' as const, cx, cz: 4, placedAt: T, reqId: `r${id}` });
+
+  beforeEach(() => {
+    useStore.setState({ placeWait: null, demolish: idleDemolish, selectedPlaced: null });
+  });
+
+  it("A's wait does not lock B's panel, and A's answer does not close B's panel", () => {
+    st().receive(snapshot({ faults: [], placed: [mod('m1', 0), mod('m2', -2)] }), 0, T);
+    st().pickPlaced('m1');
+    st().dispatchDemolish({ type: 'press', id: 'm1', now: 0, allowed: true });
+    st().dispatchDemolish({ type: 'tick', now: DEMOLISH_HOLD_MS });
+    expect(selectDemolishFor(st(), 'm1').kind).toBe('pending');
+    st().pickPlaced(null);
+    st().pickPlaced('m2');
+    expect(selectDemolishFor(st(), 'm2')).toEqual(idleDemolish);
+    st().receive(
+      { type: 'demolished', version: 6, id: 'm1', parts: 3, refunded: 1, mine: true, serverNow: T },
+      DEMOLISH_HOLD_MS + 50,
+      T,
+    );
+    expect(st().selectedPlaced).toBe('m2');
+    expect(st().demolish.kind).toBe('idle');
   });
 });

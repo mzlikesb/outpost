@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { builtAgoText, demolishLabel, demolishProgress, type DemolishEvent } from '../buildRequest';
 import { moduleName } from '../modules';
-import { selectServerNow, useStore } from '../store';
+import { selectDemolishFor, selectServerNow, useStore } from '../store';
 import { canDemolish } from '../sync';
 import { subscribeClock } from './clock';
 
@@ -13,7 +13,7 @@ export function PlacedPanel() {
   const id = useStore((s) => s.selectedPlaced);
   const placed = useStore((s) => s.sync.base?.placed.find((p) => p.id === s.selectedPlaced) ?? null);
   const enabled = useStore((s) => s.selectedPlaced !== null && canDemolish(s.sync, s.connection, s.selectedPlaced));
-  const ui = useStore((s) => s.demolish);
+  const ui = useStore((s) => selectDemolishFor(s, s.selectedPlaced));
   const kind = ui.kind;
   const parts = useStore((s) => s.sync.base?.parts ?? 0);
   const fill = useRef<HTMLSpanElement>(null);
@@ -30,7 +30,8 @@ export function PlacedPanel() {
     const loop = () => {
       const now = performance.now();
       useStore.getState().dispatchDemolish({ type: 'tick', now });
-      if (el) el.style.transform = `scaleX(${demolishProgress(useStore.getState().demolish, now)})`;
+      const st = useStore.getState();
+      if (el) el.style.transform = `scaleX(${demolishProgress(selectDemolishFor(st, st.selectedPlaced), now)})`;
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);

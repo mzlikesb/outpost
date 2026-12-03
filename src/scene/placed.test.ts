@@ -6,12 +6,20 @@ import {
   BUILD_OUTER,
   CONFLICT_DISTANCE,
   MAX_PLACED,
+  PLACED_TAP_HALF,
   PLACED_RADIUS,
   conflicts,
   type PlacedModule,
 } from '../../shared/build';
 import { LAYOUT, MODEL_BOUNDS } from './layout';
-import { PLINTH_CAPACITY, PLINTH_HEIGHT, PLINTH_RADIUS, placedTransform, plinthInstances } from './placed';
+import {
+  PLINTH_CAPACITY,
+  PLINTH_HEIGHT,
+  PLINTH_RADIUS,
+  placedTapBoxes,
+  placedTransform,
+  plinthInstances,
+} from './placed';
 
 const mod = (id: string, cx: number, cz: number, kind: PlacedModule['kind'] = 'comms'): PlacedModule => ({
   id,
@@ -126,5 +134,28 @@ describe('plinthInstances: the hex plinths, one InstancedMesh (plan 012 D.4, E)'
     expect(conflicts(a, b)).toBe(false);
     const [pa, pb] = plinthInstances([a, b]);
     expect(Math.hypot(pa!.x - pb!.x, pa!.z - pb!.z)).toBeGreaterThan(PLINTH_RADIUS * 2);
+  });
+});
+
+describe('placed module tap boxes (#174 QA: a wide box must not steal a base module tap)', () => {
+  it('each kind has a body box the size of the model and a wider margin box', () => {
+    for (const kind of BUILDABLE_KINDS) {
+      const s = LAYOUT[kind].scale;
+      const [body, margin] = placedTapBoxes(kind);
+      expect(body).toEqual({
+        part: 'body',
+        halfX: MODEL_BOUNDS[kind].halfX * s,
+        halfZ: MODEL_BOUNDS[kind].halfZ * s,
+        height: MODEL_BOUNDS[kind].height * s,
+      });
+      expect(margin).toEqual({
+        part: 'margin',
+        halfX: PLACED_TAP_HALF[kind].x,
+        halfZ: PLACED_TAP_HALF[kind].z,
+        height: LAYOUT[kind].tapHeight * s,
+      });
+      expect(body!.halfX).toBeLessThan(margin!.halfX);
+      expect(body!.halfZ).toBeLessThan(margin!.halfZ);
+    }
   });
 });

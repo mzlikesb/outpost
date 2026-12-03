@@ -13,7 +13,7 @@ import {
   type BufferGeometry,
   type InstancedMesh,
 } from 'three';
-import { BUILDABLE_KINDS, PLACED_TAP_HALF, type BuildKind, type PlacedModule } from '../../shared/build';
+import { BUILDABLE_KINDS, type BuildKind, type PlacedModule } from '../../shared/build';
 import { selectBlackout, selectPlaced, useStore } from '../store';
 import { BLACKOUT_BODY, RELIGHT_FLASH, placedLit } from './blackout';
 import { SceneErrorBoundary } from './ErrorBoundary';
@@ -21,8 +21,7 @@ import { fillInstances } from './instances';
 import { initMaterial } from './initMaterial';
 import { PALETTE } from './palette';
 import { onSceneTap } from './sceneTap';
-import { LAYOUT } from './layout';
-import { PLINTH_CAPACITY, placedTransform, plinthInstances } from './placed';
+import { PLINTH_CAPACITY, placedTapBoxes, placedTransform, plinthInstances } from './placed';
 
 const DRACO = '/draco/';
 const RELIGHT_COLOR = new Color(PALETTE.relight);
@@ -35,15 +34,17 @@ const PLINTH_MATERIAL = new MeshStandardMaterial({ color: '#5d6672', metalness: 
 /** The stand-in when a model does not load, shared like `Module.tsx`'s. */
 const FALLBACK_GEOMETRY = new CylinderGeometry(0.5, 0.6, 1, 16);
 
-/** One invisible tap box per kind (world units, outside the scaled model), shared by every module of it. */
+/** Two invisible tap boxes per kind (`placedTapBoxes`: body, margin), world units, shared by every module of it. */
 const TAP_MATERIAL = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-const TAP_GEOMETRY = Object.fromEntries(
-  BUILDABLE_KINDS.map((kind) => {
-    const half = PLACED_TAP_HALF[kind];
-    const height = LAYOUT[kind].tapHeight * LAYOUT[kind].scale;
-    return [kind, new BoxGeometry(half.x * 2, height, half.z * 2).translate(0, height / 2, 0)];
-  }),
-) as Record<BuildKind, BoxGeometry>;
+const TAP_BOXES = Object.fromEntries(
+  BUILDABLE_KINDS.map((kind) => [
+    kind,
+    placedTapBoxes(kind).map((b) => ({
+      part: b.part,
+      geometry: new BoxGeometry(b.halfX * 2, b.height, b.halfZ * 2).translate(0, b.height / 2, 0),
+    })),
+  ]),
+) as Record<BuildKind, { part: 'body' | 'margin'; geometry: BoxGeometry }[]>;
 
 /** A kind's one material and the colour it dims from. */
 interface KindLook {
@@ -238,14 +239,17 @@ function PlacedGroup({ m, children }: { m: PlacedModule; children: ReactNode }) 
       <group position={[t.x, t.y, t.z]} scale={t.scale} rotation-y={t.rotationY}>
         {children}
       </group>
-      <mesh
-        visible={false}
-        position={[t.x, 0, t.z]}
-        geometry={TAP_GEOMETRY[m.kind]}
-        material={TAP_MATERIAL}
-        userData={{ placedId: m.id, part: 'body' }}
-        onClick={onSceneTap}
-      />
+      {TAP_BOXES[m.kind].map((box) => (
+        <mesh
+          key={box.part}
+          visible={false}
+          position={[t.x, 0, t.z]}
+          geometry={box.geometry}
+          material={TAP_MATERIAL}
+          userData={{ placedId: m.id, part: box.part }}
+          onClick={onSceneTap}
+        />
+      ))}
     </>
   );
 }
