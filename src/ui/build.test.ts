@@ -10,6 +10,7 @@ import {
   shownGhost,
   stackPad,
   TOGGLE_RESERVE_PX,
+  SLOT_LINE_PX,
   trayNotice,
   verdictText,
   type BuildEvent,
@@ -318,8 +319,13 @@ describe('QA #172 fixes', () => {
 });
 
 describe('bottom stack and the build controls (012-3a QA ⑤)', () => {
-  it('building open: the stack rises above the open tray, so a toast is never behind it', () => {
-    expect(stackPad({ buildOpen: true, toggleShown: true })).toEqual({ bottom: TRAY_RESERVE_PX, right: 0 });
+  it('building open: the stack rises above the open tray and its slot line, so a toast is never behind either', () => {
+    expect(stackPad({ buildOpen: true, toggleShown: true })).toEqual({
+      bottom: TRAY_RESERVE_PX + SLOT_LINE_PX,
+      right: 0,
+    });
+    // The slot pill (.build-slot) sits 6 px over the tray and is at most 44 px tall.
+    expect(SLOT_LINE_PX).toBeGreaterThanOrEqual(6 + 44);
   });
 
   it('[건설] alone on the bottom row: the stack keeps clear of it on the right', () => {

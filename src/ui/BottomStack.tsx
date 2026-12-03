@@ -21,7 +21,8 @@ export function BottomStack() {
   const toggleShown = !hasPanel && !dragging;
   const toast = useStore((s) => s.feedback.toast);
   const hint = useStore((s) => hintVisible(selectAnyFault(s), s.feedback, s.loaded));
-  const items = bottomStack({ panel: hasPanel, toast: toast !== null, hint });
+  // While building, the hint would sit over the near row of cells; toasts still show (answers to [짓기]).
+  const items = bottomStack({ panel: hasPanel, toast: toast !== null, hint: hint && !buildOpen });
   if (items.length === 0) return null;
   const pad = stackPad({ buildOpen, toggleShown });
   return (

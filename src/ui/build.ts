@@ -179,12 +179,14 @@ export function cleanupFor(prev: BuildWatch, next: BuildWatch): 'close' | 'clear
 
 /** [건설] button: 16 px gutter + 72 px button + 16 px air, so the bottom stack never runs under it. */
 export const TOGGLE_RESERVE_PX = 104;
+/** The one-line slot over the open tray (`.build-slot`: 6 px gap + a pill up to 44 px tall) and air. */
+export const SLOT_LINE_PX = 52;
 
 /**
- * Extra padding of the bottom stack (C.1, C.5): above the tray while building is open, clear of the
+ * Extra padding of the bottom stack (C.1, C.5): above the tray and its one-line slot while building is open, clear of the
  * [건설] button on the right while that is alone on the bottom row.
  */
 export function stackPad(input: { buildOpen: boolean; toggleShown: boolean }): { bottom: number; right: number } {
-  if (input.buildOpen) return { bottom: TRAY_RESERVE_PX, right: 0 };
+  if (input.buildOpen) return { bottom: TRAY_RESERVE_PX + SLOT_LINE_PX, right: 0 };
   return { bottom: 0, right: input.toggleShown ? TOGGLE_RESERVE_PX : 0 };
 }
