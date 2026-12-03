@@ -42,3 +42,19 @@ describe('tapTarget (009-2 playtests: taps and the piece disagreed)', () => {
     expect(tapTarget([], null)).toBeNull();
   });
 });
+
+describe('placed modules take taps (012-3b C.7)', () => {
+  const placedBody = (placedId: string): TapHit => ({ placedId, part: 'body' });
+
+  it('a placed module box picks that module by id, by the same nearest-body rule', () => {
+    expect(pickTap([placedBody('m1')])).toEqual({ placedId: 'm1' });
+    expect(pickTap([margin('oxygen'), placedBody('m1')])).toEqual({ placedId: 'm1' });
+    expect(pickTap([placedBody('m1'), body('generator')])).toEqual({ placedId: 'm1' });
+    expect(pickTap([body('generator'), placedBody('m1')])).toBe('generator');
+  });
+
+  it('the piece still beats a placed module under the finger', () => {
+    expect(tapTarget([placedBody('m1'), piece], live(10))).toBe('piece');
+    expect(tapTarget([placedBody('m1')], gone(10, 100))).toBe('gone');
+  });
+});

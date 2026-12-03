@@ -8,12 +8,15 @@ import {
   initialBuild,
   reduceBuild,
   shownGhost,
+  stackPad,
+  TOGGLE_RESERVE_PX,
   trayNotice,
   verdictText,
   type BuildEvent,
   type BuildState,
   type BuildWatch,
 } from './build';
+import { TRAY_RESERVE_PX } from './buildGesture';
 
 const run = (events: BuildEvent[], from: BuildState = initialBuild) => events.reduce(reduceBuild, from);
 const A = { cx: 0, cz: 4 };
@@ -311,5 +314,21 @@ describe('QA #172 fixes', () => {
     expect(reduceBuild(off, { type: 'aim', cell: null })).toBe(off);
     const moving = run([{ type: 'release', outcome: 'drop' }, { type: 'regrab' }], on);
     expect(reduceBuild(moving, { type: 'aim', cell: { ...A } })).toBe(moving);
+  });
+});
+
+describe('bottom stack and the build controls (012-3a QA ⑤)', () => {
+  it('building open: the stack rises above the open tray, so a toast is never behind it', () => {
+    expect(stackPad({ buildOpen: true, toggleShown: true })).toEqual({ bottom: TRAY_RESERVE_PX, right: 0 });
+  });
+
+  it('[건설] alone on the bottom row: the stack keeps clear of it on the right', () => {
+    expect(stackPad({ buildOpen: false, toggleShown: true })).toEqual({ bottom: 0, right: TOGGLE_RESERVE_PX });
+    // 16 px gutter + 72 px button + 16 px air.
+    expect(TOGGLE_RESERVE_PX).toBeGreaterThanOrEqual(16 + 72 + 8);
+  });
+
+  it('a panel hides [건설]: the stack is as before', () => {
+    expect(stackPad({ buildOpen: false, toggleShown: false })).toEqual({ bottom: 0, right: 0 });
   });
 });
