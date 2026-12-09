@@ -126,3 +126,50 @@ describe('buildLocks (C.2: turn round only)', () => {
     });
   });
 });
+
+/** #173: low, wide screens (a phone on its side). The camera must look at the base, not the sky. */
+describe.each([
+  { name: '667x320', width: 667, height: 320, safe: 0 },
+  { name: '844x390', width: 844, height: 390, safe: 0 },
+  { name: '932x430', width: 932, height: 430, safe: 0 },
+  { name: '1280x500', width: 1280, height: 500, safe: 0 },
+  { name: '667x375 + safe 21', width: 667, height: 375, safe: 21 },
+])('build view on a low screen $name (#173)', ({ width, height, safe }) => {
+  const pose = buildPose(overviewFov(width / height), width, height, safe);
+  const ins = buildInsets(width, height, safe);
+  const screen = (az: number) => ring(BUILD_OUTER, 0).map((p) => buildScreen(pose, az, ins, p));
+
+  it('has a finite, near camera (not the 400 search ceiling)', () => {
+    expect(pose.distance).toBeLessThan(150);
+    expect(Number.isFinite(pose.lift)).toBe(true);
+    expect(pose.lift).toBeGreaterThanOrEqual(0);
+  });
+
+  it('the whole 14.5 ring (top, bottom, left, right) is on screen at every azimuth', () => {
+    for (const az of AZIMUTHS) {
+      const pts = screen(az);
+      expect(Math.min(...pts.map((q) => q.x))).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...pts.map((q) => q.x))).toBeLessThanOrEqual(width);
+      expect(Math.min(...pts.map((q) => q.y))).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...pts.map((q) => q.y))).toBeLessThanOrEqual(height - safe);
+    }
+  });
+
+  it('the ring is not drawn tiny (cells at least 10 px apart)', () => {
+    const a = buildScreen(pose, HOME_AZIMUTH, ins, { x: 0, y: 0, z: -12 });
+    const b = buildScreen(pose, HOME_AZIMUTH, ins, { x: 3, y: 0, z: -12 });
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(10);
+  });
+});
+
+describe('build view on the three reference viewports is unchanged by the low-screen fallback (#173)', () => {
+  it('keeps the usual tilt', () => {
+    for (const [w, h, s] of [
+      [390, 844, 0],
+      [390, 664, 34],
+      [1280, 800, 0],
+    ] as const) {
+      expect(buildPose(overviewFov(w / h), w, h, s).polar).toBe(BUILD_POLAR);
+    }
+  });
+});
