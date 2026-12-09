@@ -170,6 +170,46 @@ out=$(cd "$r2" && PATH="$tmp/bin:$PATH" bash "$script" --base trunk --head integ
 prs=$(grep -oE '^\| #[0-9]+' <<<"$out" | tr -d '| ' | paste -sd' ' -)
 [ "$prs" = "#21 #12" ] && ok "after squash recovery only #21 #12" || bad "after squash recovery: $prs"
 
+# Issue #133: a PR merged into dev after the squash release but before the recovery merge is
+# not shipped yet. Order: #10 (shipped by the squash) → squash release → #11 → recovery #21.
+r4="$tmp/r4"
+git init -q -b trunk "$r4"
+g4() { git -C "$r4" -c user.email=t@t -c user.name=t "$@"; }
+c4() { echo "$RANDOM" >>"$r4/$2"; g4 add -A && g4 commit -q -m "$1"; }
+c4 "init" a.txt
+g4 switch -q -c integ
+c4 "feat: ten (#10)" b.txt
+g4 switch -q trunk
+g4 merge -q --squash integ >/dev/null 2>&1 && g4 commit -q -m "release (#20)"
+g4 switch -q integ
+c4 "feat: eleven (#11)" c.txt
+g4 merge -q --no-ff -m "Merge pull request #21 from o/trunk" trunk
+out=$(cd "$r4" && PATH="$tmp/bin:$PATH" bash "$script" --base trunk --head integ --milestone M 2>/dev/null)
+prs=$(grep -oE '^\| #[0-9]+' <<<"$out" | tr -d '| ' | paste -sd' ' -)
+[ "$prs" = "#11 #21" ] && ok "PR merged before the recovery is listed: #11 #21" || bad "before recovery: $prs"
+# The same history before the recovery merge: #10 is in the squash, only #11 is new.
+out=$(cd "$r4" && PATH="$tmp/bin:$PATH" bash "$script" --base trunk --head integ~1 --milestone M 2>/dev/null)
+prs=$(grep -oE '^\| #[0-9]+' <<<"$out" | tr -d '| ' | paste -sd' ' -)
+[ "$prs" = "#11" ] && ok "before the recovery merge only #11" || bad "before recovery merge: $prs"
+
+# A proper release (merge commit) and then a PR plus its revert: dev's tree equals the released
+# tree again, but neither PR was shipped. Only squash commits (one parent) count as releases.
+r5="$tmp/r5"
+git init -q -b trunk "$r5"
+g5() { git -C "$r5" -c user.email=t@t -c user.name=t "$@"; }
+c5() { echo "$RANDOM" >>"$r5/$2"; g5 add -A && g5 commit -q -m "$1"; }
+c5 "init" a.txt
+g5 switch -q -c integ
+c5 "feat: thirty (#30)" b.txt
+g5 switch -q trunk
+g5 merge -q --no-ff -m "release (#40)" integ
+g5 switch -q integ
+c5 "feat: thirty-one (#31)" c.txt
+g5 revert --no-edit HEAD >/dev/null && g5 commit -q --amend -m 'Revert "feat: thirty-one" (#32)'
+out=$(cd "$r5" && PATH="$tmp/bin:$PATH" bash "$script" --base trunk --head integ --milestone M 2>/dev/null)
+prs=$(grep -oE '^\| #[0-9]+' <<<"$out" | tr -d '| ' | paste -sd' ' -)
+[ "$prs" = "#31 #32" ] && ok "revert back to the released tree still lists #31 #32" || bad "revert after merge release: $prs"
+
 # A release head without .github/harness-paths (an older range) falls back to CODEOWNERS.
 # Glob "*" does not cross "/" (only "**" does).
 r3="$tmp/r3"

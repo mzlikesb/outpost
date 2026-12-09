@@ -10,9 +10,10 @@
 #   --base       what is already released (default origin/main)
 #   --head       the commit being released, e.g. the release/* snapshot (default origin/dev)
 #   --milestone  milestone named in the body (required: a release PR needs one)
-# The range starts at merge-base(base, head), first-parent and ancestry path only: after an
-# accidental squash release and the main → dev recovery merge, PRs already shipped by the
-# squash are not listed again.
+# The range is head's first-parent line from merge-base(base, head). After an accidental squash
+# release, the commits whose tree that squash carries (and all before them) count as shipped, so
+# PRs merged into dev before the main → dev recovery merge are still listed and shipped ones are
+# not listed again (#133).
 # Exit 1 when head has nothing that base lacks, 2 on bad arguments or refs.
 set -uo pipefail
 
@@ -37,7 +38,22 @@ done
 head_sha=$(git rev-parse "$head^{commit}")
 
 fork=$(git merge-base "$base" "$head_sha") || { echo "$base와 $head_sha의 공통 조상이 없다" >&2; exit 2; }
-commits=$(git log --first-parent --ancestry-path --reverse --format='%H%x09%s' "$fork..$head_sha")
+# head's first-parent line that base lacks. An accidental squash release on base copies dev's
+# tree without its commits, so those commits still look unreleased: drop every candidate up to
+# the last one whose tree a squash commit on base (one parent) carries, unless that squash is
+# already its ancestor (a main → dev recovery merge has the same tree and is not shipped).
+cands=$(git log --first-parent --reverse --format='%H%x09%T%x09%s' "$fork..$head_sha")
+squashes=$(git log --first-parent --no-merges --format='%T %H' "$base")
+kept=""
+while IFS=$'\t' read -r sha tree subject; do
+  [ -n "$sha" ] || continue
+  shipped=""
+  while read -r _ s; do
+    git merge-base --is-ancestor "$s" "$sha" || { shipped=$s; break; }
+  done < <(grep "^$tree " <<<"$squashes" || true)
+  if [ -n "$shipped" ]; then kept=""; else kept+="$sha"$'\t'"$subject"$'\n'; fi
+done <<<"$cands"
+commits=${kept%$'\n'}
 if [ -z "$commits" ]; then
   echo "${head}가 ${base}보다 앞서 있지 않다. 내보낼 변경이 없다." >&2
   exit 1
