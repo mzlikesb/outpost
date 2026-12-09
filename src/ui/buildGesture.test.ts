@@ -19,6 +19,7 @@ import {
   aimPoint,
   buildInsets,
   chipLayout,
+  chipOverlaps,
   chipRects,
   dragStarted,
   inCancelBand,
@@ -133,6 +134,56 @@ describe('chipLayout (C.4)', () => {
     const [build, cancel] = chipRects({ left: 100, top: 300, flipped: false });
     expect(build).toEqual({ left: 100, top: 300, right: 100 + CHIP_W, bottom: 300 + CHIP_H });
     expect(cancel).toEqual({ left: 100 + CHIP_W + CHIP_GAP, top: 300, right: 100 + CHIP_ROW_W, bottom: 300 + CHIP_H });
+  });
+});
+
+describe('chipLayout around fault labels (#177)', () => {
+  const ins = buildInsets(390, 844, 0);
+  const top = { x: 200, y: 400 };
+  const foot = { x: 200, y: 440 };
+  const base = chipLayout(top, foot, ins);
+  const rowTop = base.top;
+  const rowLeft = base.left;
+  const label = (l: number, t: number, w = 100, h = 30) => ({ left: l, top: t, right: l + w, bottom: t + h });
+
+  it('no labels: the same box as before', () => {
+    expect(chipLayout(top, foot, ins, undefined, [])).toEqual(base);
+  });
+
+  it('a label on the row sends the row under the foot', () => {
+    const b = chipLayout(top, foot, ins, undefined, [label(rowLeft, rowTop)]);
+    expect(b.flipped).toBe(true);
+    expect(b.top).toBe(foot.y + CHIP_LIFT);
+    expect(b.left).toBe(rowLeft);
+  });
+
+  it('touching edges is not an overlap (label bottom exactly on the row top)', () => {
+    const l = label(rowLeft, rowTop - 30, 100, 30);
+    expect(chipOverlaps(rowLeft, rowTop, [l])).toBe(false);
+    expect(chipLayout(top, foot, ins, undefined, [l])).toEqual(base);
+    // one px lower and it overlaps
+    expect(chipOverlaps(rowLeft, rowTop, [label(rowLeft, rowTop - 29, 100, 30)])).toBe(true);
+    expect(chipOverlaps(rowLeft + CHIP_ROW_W, rowTop, [label(rowLeft, rowTop, CHIP_ROW_W, 30)])).toBe(false);
+  });
+
+  it('labels above and below: slides sideways clear of both', () => {
+    const above = label(rowLeft - 20, rowTop - 10, 120, 30);
+    const below = label(rowLeft - 20, foot.y + CHIP_LIFT, 120, 30);
+    const b = chipLayout(top, foot, ins, undefined, [above, below]);
+    expect(chipOverlaps(b.left, b.top, [above, below])).toBe(false);
+    expect(b.left).toBeGreaterThanOrEqual(EDGE_PX);
+    expect(b.left + CHIP_ROW_W).toBeLessThanOrEqual(390 - EDGE_PX);
+  });
+
+  it('nowhere clear: keeps the plain place rather than leaving the screen', () => {
+    const wall = label(0, 0, 390, 844);
+    expect(chipLayout(top, foot, ins, undefined, [wall])).toEqual(base);
+  });
+
+  it('writes into out', () => {
+    const out: ChipBox = { left: 0, top: 0, flipped: false };
+    expect(chipLayout(top, foot, ins, out, [label(rowLeft, rowTop)])).toBe(out);
+    expect(out.flipped).toBe(true);
   });
 });
 
