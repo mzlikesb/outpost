@@ -12,8 +12,9 @@ cat >"$tmp/bin/gh" <<'GH'
 echo "$*" >>"$FAKE_DIR/log"
 case "$1 $2" in
   "pr view") [ -z "${FAKE_PR_FAIL:-}" ] || exit 1; echo "c9eb9795374a1b2c3d4e5f60718293a4b5c6d7e8 ${FAKE_BASE:-main}" ;;
-  "api repos/{owner}/{repo}/commits/c9eb9795374a1b2c3d4e5f60718293a4b5c6d7e8/statuses") echo "${FAKE_STATUS:-success}" ;;
+  "api repos/{owner}/{repo}/commits/c9eb9795374a1b2c3d4e5f60718293a4b5c6d7e8/statuses") [ -z "${FAKE_API_FAIL:-}" ] || exit 1; echo "${FAKE_STATUS:-success}" ;;
   "run list")
+    [ -z "${FAKE_LIST_FAIL:-}" ] || { case "$*" in *"$FAKE_LIST_FAIL"*) exit 1 ;; esac; }
     # codex-gate runs come from FAKE_GATE_RUNS (own counter); default: none
     pre=""; runs=$FAKE_RUNS
     case "$*" in *codex-gate.yml*) pre=g; runs=${FAKE_GATE_RUNS:-} ;; esac
@@ -78,5 +79,11 @@ grep -q 'codex-reviewed"' "$tmp/log" && ! grep -q 'codex-reviewed-dev' "$tmp/log
 GATE="71 completed failure" check "both failed: pr-check and gate are re-run" 0 "41 completed failure" "run rerun 41 --failed
 run rerun 71 --failed"
 GATE="72 completed failure" FAKE_RERUN_FAIL=1 check "gate rerun error is an error" 1 "43 completed success" "run rerun 72 --failed"
+
+# a failing lookup is an error, not "no run" (#200 Codex P2)
+FAKE_LIST_FAIL=pr-check.yml check "run list error (pr-check) is an error" 1 "" none
+GATE="73 completed failure" FAKE_LIST_FAIL=pr-check.yml check "run list error (pr-check): gate still handled" 1 "" "run rerun 73 --failed"
+GATE="" FAKE_LIST_FAIL=codex-gate.yml check "run list error (gate) is an error, pr-check still handled" 1 "41 completed failure" "run rerun 41 --failed"
+GATE="74 completed success" FAKE_API_FAIL=1 check "status lookup error is an error, no rerun" 1 "43 completed success" none
 
 exit "$fail"

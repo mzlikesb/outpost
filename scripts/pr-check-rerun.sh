@@ -12,7 +12,10 @@ pr=${1:?usage: scripts/pr-check-rerun.sh <pr-number>}
 
 # Also re-runs the head's latest codex-gate run: an inline reply is not an event codex-gate hears
 # (#199), so the status would stay pending. The run re-reads the PR, so a re-run judges the head anew.
-read -r head base < <(gh pr view "$pr" --json headRefOid,baseRefName -q '"\(.headRefOid) \(.baseRefName)"')
+# Every gh call below is checked on its own: rerun_latest runs left of `||`, where set -e is off,
+# so a failed lookup would otherwise read as "no run" (empty output) and exit 0.
+pr_info=$(gh pr view "$pr" --json headRefOid,baseRefName -q '"\(.headRefOid) \(.baseRefName)"') || exit 1
+read -r head base <<<"$pr_info"
 [ "$base" = dev ] && gate_ctx=codex-reviewed-dev || gate_ctx=codex-reviewed
 
 # rerun_latest <workflow> <status context or "">: judge the latest run on the head.
@@ -23,7 +26,7 @@ rerun_latest() {
   # A run still going may have read the comments before ours: wait for it, then judge it.
   while :; do
     row=$(gh run list --workflow "$wf" --commit "$head" --limit 1 \
-      --json databaseId,status,conclusion -q '.[0] | "\(.databaseId) \(.status) \(.conclusion)"')
+      --json databaseId,status,conclusion -q '.[0] | "\(.databaseId) \(.status) \(.conclusion)"') || return 1
     if [ -z "$row" ] || [ "$row" = "null null null" ]; then
       echo "pr-check-rerun: head ${head:0:7}에 $wf 실행이 없다. 건너뜀"
       return 0
@@ -45,7 +48,7 @@ rerun_latest() {
     success)
       if [ -n "$ctx" ]; then
         state=$(gh api "repos/{owner}/{repo}/commits/$head/statuses" \
-          -q "[.[] | select(.context == \"$ctx\")][0].state // \"none\"")
+          -q "[.[] | select(.context == \"$ctx\")][0].state // \"none\"") || return 1
         if [ "$state" != success ]; then
           gh run rerun "$id" || return 1
           echo "pr-check-rerun: $wf 실행 $id 은 success지만 $ctx 가 $state. 다시 돌린다 (head ${head:0:7})"
