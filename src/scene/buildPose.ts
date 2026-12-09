@@ -43,20 +43,30 @@ function ringPoints(): Vec3[] {
   return pts;
 }
 
-function specFor(fovDeg: number, width: number, height: number, safe: number): FrameSpec {
+function specFor(fovDeg: number, width: number, height: number, safe: number, polar: number, room: number): FrameSpec {
   return {
     target: OVERVIEW_TARGET,
-    dir: dirAt(0, BUILD_POLAR),
+    dir: dirAt(0, polar),
     fovDeg,
     width,
     height,
     margin: {
       side: GHOST_GRAB_PX + EDGE_PX,
-      top: HUD_BOTTOM_PX + EDGE_PX,
-      bottom: safe + Math.max(TRAY_RESERVE_PX + GHOST_GRAB_PX, BAND_HEIGHT_PX + AIM_OFFSET_PX + AIM_SLACK_PX),
+      top: (HUD_BOTTOM_PX + EDGE_PX) * room,
+      bottom: safe + Math.max(TRAY_RESERVE_PX + GHOST_GRAB_PX, BAND_HEIGHT_PX + AIM_OFFSET_PX + AIM_SLACK_PX) * room,
     },
   };
 }
+
+/** Tilts tried in order: the usual one first, then flatter (the ring reads flatter, needs less height). */
+const POLAR_STEPS = [BUILD_POLAR, ...Array.from({ length: 10 }, (_, i) => BUILD_POLAR + ((i + 1) * 3 * Math.PI) / 180)];
+/** Share of the HUD and tray room kept, in order. 1 is the full rule. */
+const ROOM_STEPS = [1, 0.8, 0.6, 0.4, 0.2];
+/**
+ * Farthest camera a fit may use. `liftedFit` also "fits" at a huge distance where the ring is a dot,
+ * and returns 400 when nothing fits; both are rejected. The tallest reference phone needs 74.
+ */
+const FIT_FAR = 80;
 
 export interface BuildPose {
   fov: number;
@@ -68,9 +78,24 @@ export interface BuildPose {
 
 /** The build view for a `width` x `height` viewport whose bottom `safeBottom` px are the home-indicator area. */
 export function buildPose(fovDeg: number, width: number, height: number, safeBottom: number): BuildPose {
-  const spec = specFor(fovDeg, width, height, safeBottom);
-  const { distance, lift } = liftedFit(spec, ringPoints(), []);
-  return { fov: fovDeg, polar: BUILD_POLAR, distance, lift };
+  const ring = ringPoints();
+  // A low, wide screen (a phone on its side) has no room for the ring at the usual tilt: the HUD and
+  // the open tray leave a thin strip, and the ring's depth does not fit it, so the fit finds no
+  // distance and the camera ends up far off, looking at sky (#173). Flatten the tilt first (the
+  // ring squashes), then give up part of the HUD/tray room: the closest approximation, not exact.
+  for (const room of ROOM_STEPS) {
+    for (const polar of POLAR_STEPS) {
+      const { distance, lift } = liftedFit(specFor(fovDeg, width, height, safeBottom, polar, room), ring, []);
+      if (distance <= FIT_FAR) return { fov: fovDeg, polar, distance, lift };
+    }
+  }
+  // Even a squashed ring without margins does not fit (a screen shorter than the ring is deep).
+  const { distance, lift } = liftedFit(
+    specFor(fovDeg, width, height, 0, POLAR_STEPS[POLAR_STEPS.length - 1]!, 0),
+    ring,
+    [],
+  );
+  return { fov: fovDeg, polar: POLAR_STEPS[POLAR_STEPS.length - 1]!, distance, lift };
 }
 
 /** Screen point (CSS px, y down) of world point `p` in the build view turned to `azimuth`. */
