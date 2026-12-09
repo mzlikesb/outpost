@@ -115,25 +115,22 @@ function AnchorBox({ anchor, children }: { anchor: RefObject<HTMLDivElement | nu
 }
 
 /**
- * The selected module's name. `faint`: the small grey name every module wears for a few seconds on the
- * first screen (`INTRO_MS`) and then loses. `pointer-events: none`.
+ * The small grey name every module wears for a few seconds on the first screen (`INTRO_MS`) and then
+ * loses. A selected module has none: its panel names it (#192). `pointer-events: none`.
  */
 export function NameTag({
   id,
   height,
   unit,
   faint = false,
-  broken = false,
 }: {
   id: BaseModuleId;
   height: number;
   unit: number;
   faint?: boolean;
-  /** The module is broken: no status light, so the pin comes down to its roof. */
-  broken?: boolean;
 }) {
   return (
-    <Anchored id={id} height={height} unit={unit} lift={tagLift(broken, STATUS_LIGHT_TOP)}>
+    <Anchored id={id} height={height} unit={unit} lift={tagLift(false, STATUS_LIGHT_TOP)}>
       <div className={faint ? 'fx-tag fx-tag-faint' : 'fx-tag'}>{moduleName(id)}</div>
     </Anchored>
   );

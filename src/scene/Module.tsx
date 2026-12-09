@@ -23,6 +23,11 @@ const FALLBACK_COLOR = new Color('#6f8296');
 const TINT: Partial<Record<BaseModuleId, Color>> = {
   greenhouse: new Color('#a9e8b4'),
   habitat: new Color('#ffc890'),
+  // The white hulls lit by the sun (2.2) sat over Bloom's threshold and glowed, blurring the outline
+  // and the status light (#185). Multiplied down so a lit face stays under it.
+  generator: new Color('#b8b8b8'),
+  comms: new Color('#b8b8b8'),
+  oxygen: new Color('#b8b8b8'),
 };
 
 export interface ModuleProps {
