@@ -85,8 +85,9 @@ since() { # since <sha in a comment>: head | docs (only docs changed since) | co
     else \"code\" end" <<<"$c" 2>/dev/null || echo out
 }
 latest() { # latest <kind>: "<sha>\t<qa verdict>" of the newest trusted comment of that kind
-  # kinds: qa, play (playtest summary), art (any neon art critique), run (a playtest's, not a
-  # snapshot's), preview (the deploy bot's). Empty when there is none.
+  # kinds: qa, play (playtest summary), defer ('## 플레이테스트 · <SHA> · 미룸(<사유>)'), art (any
+  # neon art critique), run (a playtest's, not a snapshot's), preview (the deploy bot's).
+  # The second field is "pass" for a QA pass or a deferral with a reason. Empty when none.
   jq -r --arg kind "$1" --arg agent "$AGENT" '
     def hexsha: gsub("`|\\s"; "") | select(test("^[0-9a-fA-F]{7,40}$"));
     [ .[] | {login: .user.login, body: ((.body // "") | gsub("\r"; ""))}
@@ -97,8 +98,11 @@ latest() { # latest <kind>: "<sha>\t<qa verdict>" of the newest trusted comment 
         else select(.login == $agent)
           | if $kind == "qa" then select(.body | startswith("## QA ·"))
               | [ ([$f[1:][] | hexsha] | last // "-"), (if (.body | test("판정: *통과")) then "pass" else "fail" end) ]
-            elif $kind == "play" then select(.body | startswith("## 플레이테스트"))
-              | [ ([$f[1:][] | hexsha] | first // "-"), "" ]
+            elif $kind == "play" or $kind == "defer" then select(.body | startswith("## 플레이테스트"))
+              | ($f[2:] | join(" · ") | gsub("`"; "")) as $tag
+              | select(($tag | startswith("미룸")) == ($kind == "defer"))
+              | [ ([$f[1:][] | hexsha] | first // "-"),
+                  (if ($tag | test("^미룸\\((?<r>.*\\S.*)\\)\\s*$")) then "pass" else "fail" end) ]
             else select((.body | startswith("## neon art critique ·"))
                 and ($kind == "art" or (($f[2] // "") | contains("-snap-") | not)))
               | [ (($f[1] // "") | hexsha // "-"), "" ]
@@ -125,6 +129,9 @@ need() { # need <what> <how to leave it> <kind> <accepted since-values>
   if [ "$3" = qa ] && [ "$verdict" != pass ]; then
     errors+=("QA 반려: 마지막 QA 코멘트(${ev:0:7})의 판정이 통과가 아닙니다. 고친 뒤 QA가 다시 확인하고 $2")
   fi
+  if [ "$3" = defer ] && [ "$verdict" != pass ]; then
+    errors+=("미룸 사유 없음: 플레이테스트 미룸 표식(${ev:0:7})에 사유가 비어 있습니다. $2")
+  fi
 }
 check_stage_evidence() {
   local stage files code screen
@@ -145,8 +152,14 @@ check_stage_evidence() {
     [ "$code" = true ] || return 0
     need "QA 통과 코멘트" "'## QA · <이름> · <SHA>' + '판정: 통과' 코멘트를 에이전트 계정으로 남기세요." qa "head docs code"
     [ "$stage" = stage:code-review ] && [ "$screen" = true ] || return 0
+    local before=${#errors[@]}
     need "플레이테스트 요약 코멘트" "Preview에서 playtest 스킬로 돌리고 '## 플레이테스트 · <SHA>' 요약 코멘트를 남기세요." play "head docs code"
     need "플레이테스트 neon 아트 크리틱" "scripts/neon-art-critique.sh <PR> <결과 폴더>로 남기세요." run "head docs code"
+    if [ "${#errors[@]}" -gt "$before" ] && [ -n "$(latest defer)" ]; then
+      # A deferral stands in for both, judged on its own (#162 decision 12/9).
+      if [ "$before" -eq 0 ]; then errors=(); else errors=("${errors[@]:0:$before}"); fi
+      need "head의 플레이테스트 미룸 표식" "플레이 가능한 기능이 없어 미룬다면 '## 플레이테스트 · <SHA> · 미룸(<사유>)'를 에이전트 계정으로 남기세요(그 뒤 바뀐 것이 문서뿐이면 앞 SHA도 됩니다)." defer "head docs"
+    fi
     need "head의 Preview(preview-url 코멘트)" "$preview_how" preview "head docs"
   elif [ "$stage" = stage:code-review ] && [ "$screen" = true ]; then
     need "head의 스냅샷 크리틱" "화면(src/scene·src/ui·src/index.css)을 바꾼 small PR은 Preview 배포 뒤 scripts/snapshot-critique.sh <PR>로 남기세요(그 뒤 바뀐 것이 문서뿐이면 앞 SHA도 됩니다)." art "head docs"

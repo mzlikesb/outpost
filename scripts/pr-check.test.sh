@@ -191,6 +191,25 @@ for want in QA 플레이테스트 neon-art-critique.sh preview-url; do
   if grep -q -- "$want" <<<"$out"; then echo "ok   evidence: missing list names $want"; else echo "FAIL evidence: missing list lacks $want ($out)"; fail=1; fi
 done
 
+# Deferral (decision 12/9): '## 플레이테스트 · <SHA> · 미룸(<사유>)' stands in for the playtest summary and
+# its art critique, at head or with only docs since; QA and Preview are still needed.
+defer() { cm "${3:-$A}" "## 플레이테스트 · \`$1\` · $2"$'\n\n배치가 꺼져 플레이 가능한 기능이 없다'; }
+QP="$(qa "$H7" 통과),$(preview "$H7")"
+ev "defer: at head with a reason" 0 "$(L code-review)" "$UI" "$QP,$(defer "$H7" '미룸(배치 꺼짐, 012-3b에서)')"
+ev "defer: reason containing ' · '" 0 "$(L code-review)" "$UI" "$QP,$(defer "$H7" '미룸(배치 꺼짐 · 012-3b에서)')"
+ev "defer: empty reason" 1 "$(L code-review)" "$UI" "$QP,$(defer "$H7" '미룸()')" "미룸 사유"
+ev "defer: blank reason" 1 "$(L code-review)" "$UI" "$QP,$(defer "$H7" '미룸(   )')" "미룸 사유"
+ev "defer: no parentheses" 1 "$(L code-review)" "$UI" "$QP,$(defer "$H7" '미룸')" "미룸 사유"
+ev "defer: before a docs-only change" 0 "$(L code-review)" "$UI" "$QP,$(defer $DOCS '미룸(배치 꺼짐)')"
+ev "defer: before a code change" 1 "$(L code-review)" "$UI" "$QP,$(defer $CODE '미룸(배치 꺼짐)')" "미룸 표식($CODE)"
+ev "defer: not in head history" 1 "$(L code-review)" "$UI" "$QP,$(defer $GONE '미룸(배치 꺼짐)')" "미룸 표식"
+ev "defer: by someone else" 1 "$(L code-review)" "$UI" "$QP,$(defer "$H7" '미룸(배치 꺼짐)' mzlikesb)" "플레이테스트 요약"
+ev "defer: a blank one is not a playtest summary" 1 "$(L code-review)" "$UI" "$QP,$(defer "$H7" '미룸()'),$(art "$H7" "$RUN")" "미룸 사유"
+ev "defer: real playtest evidence wins over a blank deferral" 0 "$(L code-review)" "$UI" "$LARGE_OK,$(defer "$H7" '미룸()')"
+ev "defer: still needs QA" 1 "$(L code-review)" "$UI" "$(preview "$H7"),$(defer "$H7" '미룸(x)')" "QA"
+ev "defer: still needs Preview" 1 "$(L code-review)" "$UI" "$(qa "$H7" 통과),$(defer "$H7" '미룸(x)')" "preview-url"
+ev "defer: QA re-check by the planner is not QA" 1 "$(L code-review)" "$UI" "$(qa $CODE 반려),$(cm $A "기획 재확인(\`$H7\`): 막는 문제 해소"),$(preview "$H7"),$(defer "$H7" '미룸(x)')" "QA 반려"
+
 # Fail closed: evidence that cannot be read is missing evidence.
 FAKE_GH_FAIL=1 ev "evidence: gh fails" 1 "$(S code-review)" "$UI" "" "읽지 못했"
 ev "evidence: release PR reads nothing" 0 "$(pr dev main release yes no "$NONE_BODY")" "$UI" ""
