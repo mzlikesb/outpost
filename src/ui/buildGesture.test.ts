@@ -175,6 +175,16 @@ describe('chipLayout around fault labels (#177)', () => {
     expect(b.left + CHIP_ROW_W).toBeLessThanOrEqual(390 - EDGE_PX);
   });
 
+  it('wide labels above and below the ghost at the edge: stacks the row clear of both', () => {
+    const edge = { x: 20, y: 400 };
+    const edgeFoot = { x: 20, y: 440 };
+    const plain = chipLayout(edge, edgeFoot, ins);
+    const wide = [label(8, plain.top - 10, 374, 30), label(8, edgeFoot.y + CHIP_LIFT, 374, 30)];
+    const b = chipLayout(edge, edgeFoot, ins, undefined, wide);
+    expect(chipOverlaps(b.left, b.top, wide)).toBe(false);
+    expect(b.top).toBeGreaterThanOrEqual(HUD_BOTTOM_PX + EDGE_PX);
+  });
+
   it('nowhere clear: keeps the plain place rather than leaving the screen', () => {
     const wall = label(0, 0, 390, 844);
     expect(chipLayout(top, foot, ins, undefined, [wall])).toEqual(base);

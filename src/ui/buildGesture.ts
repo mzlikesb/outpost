@@ -186,6 +186,18 @@ function clearOfLabels(
       }
     }
   }
+  // Wide labels on both sides: stack the row just above or just below a label, still inside the screen.
+  const minTop = insets.hudBottom + EDGE_PX;
+  const maxTop = insets.trayTop - CHIP_H;
+  for (const r of labels) {
+    for (let side = 0; side < 2; side++) {
+      const t = side === 0 ? r.top - EDGE_PX - CHIP_H : r.bottom + EDGE_PX;
+      if (t < minTop || t > maxTop || chipOverlaps(baseLeft, t, labels)) continue;
+      o.left = baseLeft;
+      o.top = t;
+      return;
+    }
+  }
   // Nothing clear: keep the plain place.
 }
 
