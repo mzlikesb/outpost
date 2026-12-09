@@ -2,7 +2,7 @@
 
 행성에 기지가 하나 있고, 접속한 사람 전원이 같은 기지를 본다.
 
-**→ https://outpost.mintzzzzz42.workers.dev**
+**→ https://outpost.dongyopark.workers.dev**
 
 <!-- 스크린샷: PC 1장, 폰 1장 -->
 

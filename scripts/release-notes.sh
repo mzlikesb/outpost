@@ -17,7 +17,7 @@
 # Exit 1 when head has nothing that base lacks, 2 on bad arguments or refs.
 set -uo pipefail
 
-STAGING_URL=${STAGING_URL:-https://dev-outpost.mintzzzzz42.workers.dev}
+STAGING_URL=${STAGING_URL:-https://dev-outpost.dongyopark.workers.dev}
 base=origin/main head=origin/dev milestone=""
 usage="release-notes.sh --milestone <이름> [--base <ref>] [--head <ref>]"
 while [ $# -gt 0 ]; do

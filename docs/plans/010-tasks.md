@@ -90,5 +90,5 @@ base `dev`. 순차로 한 worktree(`chore/010-2-dev-flow`)에서 했다. 스크�
 
 - 플랜 Verification "첫 실전" 목록 전부
 - `pull_request_review` 이벤트로 돈 `pr-check`가 head의 필수 체크를 실제로 갱신하는가(#129 QA 질문 2). 010-2가 그 첫 대상이다: 사용자 Approve 뒤 `pr-check`가 초록이 되는지 본다
-- `dev` push 뒤 Actions `deploy` · `staging`이 돌고 https://dev-outpost.mintzzzzz42.workers.dev 가 뜨는가
+- `dev` push 뒤 Actions `deploy` · `staging`이 돌고 https://dev-outpost.dongyopark.workers.dev 가 뜨는가
 - 첫 릴리스 PR에서 `scripts/release-notes.sh` 본문이 `pr-check` 릴리스 규칙을 통과하는가
