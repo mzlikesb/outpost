@@ -11,10 +11,14 @@ cat >"$tmp/bin/gh" <<'GH'
 # FAKE_RUNS: rows separated by "|", one per `run list` call (the last one repeats).
 echo "$*" >>"$FAKE_DIR/log"
 case "$1 $2" in
-  "pr view") [ -z "${FAKE_PR_FAIL:-}" ] || exit 1; echo c9eb9795374a1b2c3d4e5f60718293a4b5c6d7e8 ;;
+  "pr view") [ -z "${FAKE_PR_FAIL:-}" ] || exit 1; echo "c9eb9795374a1b2c3d4e5f60718293a4b5c6d7e8 ${FAKE_BASE:-main}" ;;
+  "api repos/{owner}/{repo}/commits/c9eb9795374a1b2c3d4e5f60718293a4b5c6d7e8/statuses") echo "${FAKE_STATUS:-success}" ;;
   "run list")
-    n=$(cat "$FAKE_DIR/n" 2>/dev/null || echo 0); echo $((n + 1)) >"$FAKE_DIR/n"
-    IFS='|' read -r -a rows <<<"$FAKE_RUNS"
+    # codex-gate runs come from FAKE_GATE_RUNS (own counter); default: none
+    pre=""; runs=$FAKE_RUNS
+    case "$*" in *codex-gate.yml*) pre=g; runs=${FAKE_GATE_RUNS:-} ;; esac
+    n=$(cat "$FAKE_DIR/${pre}n" 2>/dev/null || echo 0); echo $((n + 1)) >"$FAKE_DIR/${pre}n"
+    IFS='|' read -r -a rows <<<"$runs"
     i=$n; [ "$i" -lt "${#rows[@]}" ] || i=$((${#rows[@]} - 1))
     if [ "$i" -ge 0 ]; then printf "%s\n" "${rows[$i]}"; fi ;;
   "run rerun") [ -z "${FAKE_RERUN_FAIL:-}" ] || exit 1 ;;
@@ -28,9 +32,9 @@ chmod +x "$tmp/bin/gh" "$tmp/bin/sleep"
 export PATH="$tmp/bin:$PATH" FAKE_DIR="$tmp"
 
 check() { # check <name> <want-exit> <runs> <want rerun line or "none"> [pr]
-  rm -f "$tmp/log" "$tmp/n"
+  rm -f "$tmp/log" "$tmp/n" "$tmp/gn"
   local code got
-  FAKE_RUNS="$3" bash pr-check-rerun.sh "${5:-187}" >"$tmp/out" 2>&1; code=$?
+  FAKE_RUNS="$3" FAKE_GATE_RUNS="${GATE:-}" bash pr-check-rerun.sh "${5:-187}" >"$tmp/out" 2>&1; code=$?
   got=$(grep '^run rerun' "$tmp/log" 2>/dev/null || echo none)
   if [ "$code" = "$2" ] && [ "$got" = "$4" ]; then echo "ok   $1"
   else echo "FAIL $1 (exit $code want $2; rerun [$got] want [$4]; out: $(cat "$tmp/out"))"; fail=1; fi
@@ -53,5 +57,26 @@ FAKE_PR_FAIL=1 check "gh pr view error is an error" 1 "41 completed failure" non
 check "looks up the head commit's pr-check runs" 0 "41 completed success" none
 grep -q -- 'run list --workflow pr-check.yml --commit c9eb9795374a1b2c3d4e5f60718293a4b5c6d7e8' "$tmp/log" &&
   echo "ok   run list args" || { echo "FAIL run list args: $(cat "$tmp/log")"; fail=1; }
+
+# codex-gate (#199): the pr-check run is green so only the gate decides
+GATE="61 completed failure" check "gate: failed latest run is re-run (failed jobs)" 0 "43 completed success" "run rerun 61 --failed"
+GATE="62 completed success" FAKE_STATUS=pending check "gate: green run but pending status is re-run whole" 0 "43 completed success" "run rerun 62"
+GATE="63 completed success" FAKE_STATUS=none check "gate: green run, no status yet is re-run" 0 "43 completed success" "run rerun 63"
+GATE="64 completed success" FAKE_STATUS=success check "gate: green run and success status is left" 0 "43 completed success" none
+GATE="65 completed cancelled" check "gate: cancelled run is left" 0 "43 completed success" none
+GATE="66 in_progress null|66 completed success" FAKE_STATUS=pending check "gate: running run: wait, then re-run on pending" 0 "43 completed success" "run rerun 66"
+GATE="67 in_progress null|67 completed success" FAKE_STATUS=success check "gate: running run: wait, then leave on success" 0 "43 completed success" none
+PR_CHECK_RERUN_WAIT=0 GATE="68 in_progress null" check "gate: running past the wait is an error" 1 "43 completed success" none
+GATE="" check "gate: no run is skipped" 0 "43 completed success" none
+GATE="x9 completed failure" check "gate: bad run id is refused" 1 "43 completed success" none
+GATE="69 completed success" FAKE_STATUS=pending FAKE_BASE=dev check "gate: dev base checks codex-reviewed-dev" 0 "43 completed success" "run rerun 69"
+grep -q 'commits/c9eb9795374a1b2c3d4e5f60718293a4b5c6d7e8/statuses' "$tmp/log" && grep -q 'codex-reviewed-dev' "$tmp/log" &&
+  echo "ok   dev base context in query" || { echo "FAIL dev context: $(cat "$tmp/log")"; fail=1; }
+GATE="70 completed success" FAKE_STATUS=pending check "gate: main base checks codex-reviewed" 0 "43 completed success" "run rerun 70"
+grep -q 'codex-reviewed"' "$tmp/log" && ! grep -q 'codex-reviewed-dev' "$tmp/log" &&
+  echo "ok   main base context in query" || { echo "FAIL main context: $(cat "$tmp/log")"; fail=1; }
+GATE="71 completed failure" check "both failed: pr-check and gate are re-run" 0 "41 completed failure" "run rerun 41 --failed
+run rerun 71 --failed"
+GATE="72 completed failure" FAKE_RERUN_FAIL=1 check "gate rerun error is an error" 1 "43 completed success" "run rerun 72 --failed"
 
 exit "$fail"

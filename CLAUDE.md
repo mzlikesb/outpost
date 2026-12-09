@@ -34,7 +34,7 @@ neon은 리뷰만 한다. **훅이 자동으로 부른다**(`scripts/hooks/neon-
 GitHub 코멘트는 로컬 훅이 감지할 수 없다. 그래서 PR을 열거나 ready로 바꾸면 기획 에이전트가 Monitor 도구로 `scripts/watch-pr.sh <PR 번호>`를 띄워 둔다(1분 간격, PR이 머지·종료되면 스스로 끝난다). 새 코멘트·리뷰와 head SHA의 CI 체크 실패(`failure`·`timed_out`, 체크 이름과 로그 링크)가 한 줄씩 알림으로 온다. Codex 판정 상태가 head에서 success가 되면 한 번 알린다(base `dev`는 `codex-reviewed-dev`, 릴리스 PR은 `codex-reviewed`).
 
 - base `dev`의 small은 그 상태가 초록이면 사람 Approve 없이 자동 머지된다. 그래서 Codex 지적은 "막지 않음"으로 판단해도 무시하지 않는다. 반영해서 다시 리뷰받거나, 이슈로 넘기고 PR 코멘트에 근거를 남긴 뒤 사용자에게 Approve(탈출구)를 요청한다. 같은 head로 재리뷰를 요청해 통과시키려 하지 않는다
-- Codex 인라인 지적을 반영(또는 이슈로 넘김)했으면 그 스레드에 에이전트 계정으로 답글(반영 커밋 또는 이슈 번호)을 달고 `gh api graphql`의 `resolveReviewThread`로 resolve한다. `codex-reviewed-dev`는 에이전트 답글이 없는 Codex 스레드가 하나라도 있으면 pending이다(#194)
+- Codex 인라인 지적을 반영(또는 이슈로 넘김)했으면 그 스레드에 에이전트 계정으로 답글(반영 커밋 또는 이슈 번호)을 달고 `gh api graphql`의 `resolveReviewThread`로 resolve한다. `codex-reviewed-dev`는 에이전트 답글이 없는 Codex 스레드가 하나라도 있으면 pending이다(#194). 답글은 게이트가 듣는 이벤트가 아니므로 그 뒤 `scripts/pr-check-rerun.sh <PR>`로 게이트를 다시 돌린다(#199)
 - 사용자 Approve가 필요한 PR(large, `.github/`를 건드린 small, 릴리스)은 Codex가 끝나면 "Approve·머지 가능" 코멘트를 단다
 
 - **AI 리뷰(`[codex]`, `[neon]`)는 바로 반영**한다. 반영 후 push하고, PR 본문 리뷰 기록 표를 갱신하고, 코드가 바뀌었으면 새 SHA로 `@codex review`를 다시 요청한다
