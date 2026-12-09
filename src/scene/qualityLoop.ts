@@ -3,6 +3,7 @@ import {
   DESKTOP_CLAMP,
   BASE_FRAME_MS,
   WARMUP_MS,
+  REDETECT_MIN_FRAMES,
   initialQuality,
   stepQuality,
   type FpsMeter,
@@ -26,6 +27,8 @@ export interface QualityLoopDeps {
   meter: FpsMeter;
   /** Frame intervals of the warmup; closed once, at its end, to set T (desktop). */
   tally?: RefreshTally;
+  /** Names the display the window is on (screen size and position, dpr); a change re-judges T. */
+  displayKey?: () => string;
   /** Pixels the canvas renders now (for the dpr stage locks). */
   pixels?: () => number;
   /** Time of the first frame after the load finished; null before that. */
@@ -48,6 +51,7 @@ export interface QualityLoop {
 export function createQualityLoop({
   meter,
   tally,
+  displayKey,
   pixels,
   startedAt,
   isHidden,
@@ -56,6 +60,9 @@ export function createQualityLoop({
   observe,
 }: QualityLoopDeps): QualityLoop {
   let targetSet = false;
+  let key = displayKey?.();
+  /** When the T re-judge window ends (null: none running). */
+  let redetectAt: number | null = null;
   let state: QualityState | null = null;
   let forced = useQuality.getState().forceLow;
   let wasPaused = false;
@@ -104,6 +111,23 @@ export function createQualityLoop({
       if (!targetSet && t >= t0 + WARMUP_MS && getTier() === 'desktop') {
         targetSet = true;
         apply({ type: 'target', frameMs: tally ? tally.close() : BASE_FRAME_MS });
+      }
+      // The display changed (monitor, dpr): measure T again; decisions wait meanwhile.
+      if (targetSet && displayKey && tally && getTier() === 'desktop') {
+        const k = displayKey();
+        if (k !== key) {
+          key = k;
+          tally.reset();
+          redetectAt = t + WARMUP_MS;
+          apply({ type: 'redetect', t });
+        }
+        if (redetectAt !== null && t >= redetectAt && tally.frames() >= REDETECT_MIN_FRAMES) {
+          // A rate no interval names (GPU-bound) leaves T as it is.
+          const found = tally.found();
+          redetectAt = null;
+          tally.close();
+          if (found !== null) apply({ type: 'target', frameMs: found, redetect: true });
+        }
       }
       const fps = force ? FORCED_FPS : meter.average(WINDOW_SEC);
       if (fps !== null) {

@@ -176,9 +176,19 @@ export const SLOW_RATIO = 1.08;
 /** Desktop may go up above `UP_RATIO` x the display's fps (a vsync-locked display never reaches 100 %). */
 export const UP_RATIO = 0.97;
 /** Refresh rates above 60 Hz that T can be set to. */
-export const REFRESH_CANDIDATES_HZ = [90, 120, 144] as const;
+export const REFRESH_CANDIDATES_HZ = [75, 85, 90, 120, 144] as const;
 /** An interval counts for a candidate when it is at most this x the candidate's period. */
 export const REFRESH_TOLERANCE = 1.1;
+/**
+ * Longest interval (ms) that counts for each candidate: `REFRESH_TOLERANCE` x its period, but no
+ * longer than halfway to the next slower candidate's period, so an 85 Hz interval never counts for
+ * 90 Hz (the two are closer than the tolerance). Shorter intervals still count (cumulative).
+ */
+const REFRESH_LIMIT_MS: readonly number[] = REFRESH_CANDIDATES_HZ.map((hz, i) => {
+  const own = 1000 / hz;
+  const slower = i === 0 ? BASE_FRAME_MS : 1000 / (REFRESH_CANDIDATES_HZ[i - 1] ?? 60);
+  return Math.min(own * REFRESH_TOLERANCE, (own + slower) / 2);
+});
 /** A candidate needs this share of the warmup's intervals. */
 export const REFRESH_SHARE = 0.5;
 /** A locked dpr stage is released when the render pixels fall to this much (1 - shrink) of the lock's. */
@@ -192,22 +202,32 @@ export const UNLOCK_SHRINK = 0.25;
 export class RefreshTally {
   private total = 0;
   private readonly counts = new Array<number>(REFRESH_CANDIDATES_HZ.length).fill(0);
+  /** Intervals within the tolerance of 60 Hz (only a re-judge reads it: a way down needs this evidence). */
+  private near60 = 0;
   private closed: number | null = null;
 
   push(delta: number): void {
     if (this.closed !== null || !(delta > 0) || delta > MAX_DELTA) return;
     const ms = delta * 1000;
     this.total += 1;
+    if (ms <= BASE_FRAME_MS * REFRESH_TOLERANCE) this.near60 += 1;
     for (let i = 0; i < REFRESH_CANDIDATES_HZ.length; i++) {
-      const hz = REFRESH_CANDIDATES_HZ[i] ?? 60;
-      if (ms <= (1000 / hz) * REFRESH_TOLERANCE) this.counts[i] = (this.counts[i] ?? 0) + 1;
+      if (ms <= (REFRESH_LIMIT_MS[i] ?? 0)) this.counts[i] = (this.counts[i] ?? 0) + 1;
     }
   }
 
   frameMs(): number {
-    if (this.closed !== null) return this.closed;
-    if (this.total === 0) return BASE_FRAME_MS;
-    let best = BASE_FRAME_MS;
+    return this.closed ?? this.found() ?? BASE_FRAME_MS;
+  }
+
+  /**
+   * T the intervals name, or null when no rate has `REFRESH_SHARE` of them (or fewer than `min`
+   * intervals came). Unlike `frameMs()` it never falls back to 60 Hz: a GPU-bound stream (33 ms
+   * only) names nothing, so a re-judge never lowers T on slowness alone.
+   */
+  found(min = 1): number | null {
+    if (this.total === 0 || this.total < min) return null;
+    let best: number | null = null;
     let bestHz = 0;
     for (let i = 0; i < REFRESH_CANDIDATES_HZ.length; i++) {
       const hz = REFRESH_CANDIDATES_HZ[i] ?? 60;
@@ -216,7 +236,21 @@ export class RefreshTally {
         bestHz = hz;
       }
     }
+    if (best === null && this.near60 / this.total >= REFRESH_SHARE) return BASE_FRAME_MS;
     return best;
+  }
+
+  /** Intervals counted so far. */
+  frames(): number {
+    return this.total;
+  }
+
+  /** Starts a new count (a display change): forgets the intervals and any `close()`. */
+  reset(): void {
+    this.total = 0;
+    this.near60 = 0;
+    this.counts.fill(0);
+    this.closed = null;
   }
 
   /** Fixes and returns T; later pushes are ignored. */
@@ -266,6 +300,8 @@ export const DESKTOP_DOWN_HOLD_MS = 3000;
 export const UP_HOLD_MS = 6000;
 export const COOLDOWN_MS = 3000;
 export const WARMUP_MS = 5000;
+/** A T re-judge needs at least this many frame intervals (a hidden or stalled window measures nothing). */
+export const REDETECT_MIN_FRAMES = 30;
 export const RESUME_IGNORE_MS = 2000;
 /**
  * Return-threshold deadlock: after a drop the FPS can settle just under `up` (a 58 fps desktop),
@@ -328,7 +364,9 @@ export type QualityEvent =
    */
   | { type: 'sample'; t: number; fps: number; slowFps?: number; forced?: boolean; pixels?: number }
   /** T from the warmup's refresh tally. Mobile ignores it. */
-  | { type: 'target'; frameMs: number }
+  | { type: 'target'; frameMs: number; redetect?: boolean }
+  /** The display changed (monitor, dpr): decisions wait while T is measured again. Mobile ignores it. */
+  | { type: 'redetect'; t: number }
   | { type: 'hidden'; t: number }
   | { type: 'visible'; t: number }
   /** The `?perf` toggle changed: what happened before says nothing about the real FPS. */
@@ -412,7 +450,27 @@ export function stepQuality(s: QualityState, e: QualityEvent, ladder: Ladder, ti
         locks: [],
       };
     case 'target':
-      return tier === 'desktop' ? { ...s, frameMs: e.frameMs } : s;
+      if (tier !== 'desktop') return s;
+      // A T that changes on a re-judge also voids what the old T caused (locks, floor, a pending
+      // check). The post axis stays: it only goes one way (011 C).
+      if (e.redetect && e.frameMs !== s.frameMs) {
+        return {
+          ...s,
+          ...NO_TIMERS,
+          frameMs: e.frameMs,
+          dropCheck: null,
+          floor: null,
+          locks: [],
+          lastUpAt: -Infinity,
+          upBlockedUntil: -Infinity,
+          backoffMs: BACKOFF_START_MS,
+        };
+      }
+      return e.redetect ? s : { ...s, frameMs: e.frameMs };
+    case 'redetect':
+      return tier === 'desktop'
+        ? { ...s, ...NO_TIMERS, dropCheck: null, ignoreUntil: Math.max(s.ignoreUntil, e.t + WARMUP_MS) }
+        : s;
     case 'post':
       return e.level > s.post ? { ...s, post: Math.min(e.level, POST_OFF) } : s;
     case 'sample':

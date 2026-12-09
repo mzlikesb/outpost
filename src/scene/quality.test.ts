@@ -495,10 +495,35 @@ describe('RefreshTally: target frame time T (C.1 + R2)', () => {
       expect(t.frameMs()).toBeCloseTo(HZ(hz), 9);
     }
   });
-  it('a 75 Hz display (13.3 ms, outside 90 Hz x 1.1 = 12.2 ms) stays at 60', () => {
-    const t = new RefreshTally();
-    feed(t, 300, HZ(75));
-    expect(t.frameMs()).toBe(BASE_FRAME_MS);
+  it('75 and 85 Hz displays are found (#146)', () => {
+    for (const hz of [75, 85]) {
+      const t = new RefreshTally();
+      feed(t, 300, HZ(hz));
+      expect(t.frameMs()).toBeCloseTo(HZ(hz), 9);
+    }
+  });
+  it('85 Hz is not 90 Hz: halfway to the slower candidate is the limit (11.44 ms for 90 Hz)', () => {
+    const near90 = new RefreshTally();
+    feed(near90, 100, 11.4);
+    expect(near90.frameMs()).toBeCloseTo(HZ(90), 9);
+    const near85 = new RefreshTally();
+    feed(near85, 100, 11.5);
+    expect(near85.frameMs()).toBeCloseTo(HZ(85), 9);
+  });
+  it('85 and 75 Hz limits: just inside holds, just over falls to the next slower candidate', () => {
+    // 85: halfway to 75 Hz = 12.55 ms (under 1.1 x 11.76 = 12.94); 75: 1.1 x 13.33 = 14.67 ms.
+    const in85 = new RefreshTally();
+    feed(in85, 100, 12.54);
+    expect(in85.frameMs()).toBeCloseTo(HZ(85), 9);
+    const out85 = new RefreshTally();
+    feed(out85, 100, 12.56);
+    expect(out85.frameMs()).toBeCloseTo(HZ(75), 9);
+    const in75 = new RefreshTally();
+    feed(in75, 100, HZ(75) * REFRESH_TOLERANCE - 0.001);
+    expect(in75.frameMs()).toBeCloseTo(HZ(75), 9);
+    const out75 = new RefreshTally();
+    feed(out75, 100, HZ(75) * REFRESH_TOLERANCE + 0.001);
+    expect(out75.frameMs()).toBe(BASE_FRAME_MS);
   });
   it('a GPU-bound 30 fps (33 ms intervals only) stays at 60; slow intervals never lower T', () => {
     const t = new RefreshTally();
@@ -1162,5 +1187,80 @@ describe('stepQuality: desktop drop effect with clamped slowFps (QA #145)', () =
   it('near the cap the clamped rate reaching the slow line counts even if a hitch pulls the mean down', () => {
     expect(effect(52, 52, 48, 55.6)).toMatchObject({ stage: 1, floor: null });
     expect(effect(52, 52, 48, 55.5)).toMatchObject({ stage: 0, floor: { stage: 0 } });
+  });
+});
+
+describe('RefreshTally.found / reset: re-judging T after a display change (#146)', () => {
+  it('found() is null while nothing qualifies (a GPU-bound 33 ms stream never names a rate)', () => {
+    const t = new RefreshTally();
+    expect(t.found()).toBeNull();
+    feed(t, 150, 33.3);
+    expect(t.found()).toBeNull();
+  });
+  it('found() names 60 Hz when the intervals sit there, and the higher candidates otherwise', () => {
+    const t60 = new RefreshTally();
+    feed(t60, 200, HZ(60));
+    expect(t60.found()).toBe(BASE_FRAME_MS);
+    const t120 = new RefreshTally();
+    feed(t120, 200, HZ(120));
+    expect(t120.found()).toBeCloseTo(HZ(120), 9);
+  });
+  it('found() 60 Hz share: exactly half near 60 is enough, just under is not', () => {
+    const half = new RefreshTally();
+    feed(half, 100, HZ(60));
+    feed(half, 100, 33.3);
+    expect(half.found()).toBe(BASE_FRAME_MS);
+    const under = new RefreshTally();
+    feed(under, 99, HZ(60));
+    feed(under, 101, 33.3);
+    expect(under.found()).toBeNull();
+  });
+  it('found() 60 Hz tolerance: 1.1 x the period is in, just over is not', () => {
+    const inside = new RefreshTally();
+    feed(inside, 100, HZ(60) * REFRESH_TOLERANCE - 0.001);
+    expect(inside.found()).toBe(BASE_FRAME_MS);
+    const outside = new RefreshTally();
+    feed(outside, 100, HZ(60) * REFRESH_TOLERANCE + 0.001);
+    expect(outside.found()).toBeNull();
+  });
+  it('found(min) needs that many intervals', () => {
+    const t = new RefreshTally();
+    feed(t, 29, HZ(60));
+    expect(t.found(30)).toBeNull();
+    feed(t, 1, HZ(60));
+    expect(t.found(30)).toBe(BASE_FRAME_MS);
+  });
+  it('reset() forgets everything, including a close()', () => {
+    const t = new RefreshTally();
+    feed(t, 100, HZ(120));
+    t.close();
+    t.reset();
+    feed(t, 100, HZ(60));
+    expect(t.frameMs()).toBe(BASE_FRAME_MS);
+    expect(t.found()).toBe(BASE_FRAME_MS);
+  });
+});
+
+describe('stepQuality target re-judge (#146)', () => {
+  const at120 = (): QualityState => ({
+    ...stepQuality(initialQuality(0, 0), { type: 'target', frameMs: HZ(120) }, FULL, 'desktop'),
+    locks: [{ stage: 0, pixels: 1000 }],
+    floor: { stage: 3, fps: 50 },
+  });
+  it('a changed T from a re-judge releases the locks and the floor the old T caused; post stays', () => {
+    const s = { ...at120(), post: 1 };
+    const n = stepQuality(s, { type: 'target', frameMs: BASE_FRAME_MS, redetect: true }, FULL, 'desktop');
+    expect(n.frameMs).toBe(BASE_FRAME_MS);
+    expect(n.locks).toEqual([]);
+    expect(n.floor).toBeNull();
+    expect(n.post).toBe(1);
+  });
+  it('the same T from a re-judge changes nothing', () => {
+    const s = at120();
+    expect(stepQuality(s, { type: 'target', frameMs: HZ(120), redetect: true }, FULL, 'desktop')).toEqual(s);
+  });
+  it('mobile ignores a re-judge', () => {
+    const s = initialQuality(0, 0);
+    expect(stepQuality(s, { type: 'target', frameMs: HZ(120), redetect: true }, FULL, 'mobile')).toEqual(s);
   });
 });
