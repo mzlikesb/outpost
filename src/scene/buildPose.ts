@@ -67,6 +67,23 @@ const ROOM_STEPS = [1, 0.8, 0.6, 0.4, 0.2];
  * and returns 400 when nothing fits; both are rejected. The tallest reference phone needs 74.
  */
 const FIT_FAR = 80;
+/** Share of the free width the ring must span for a far fit to count as valid (and not a dot). */
+const FILL_WIDTH = 0.95;
+
+/**
+ * A fit past `FIT_FAR` is still valid when the width is what limits it (a tall, narrow phone: the
+ * ring spans the free width, so it is not drawn tiny). A dot or a failed fit spans far less.
+ */
+function fillsWidth(spec: FrameSpec, distance: number, lift: number): boolean {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const p of ringPoints()) {
+    const x = ((project({ ...spec, lift }, distance, p).x + 1) / 2) * spec.width;
+    min = Math.min(min, x);
+    max = Math.max(max, x);
+  }
+  return max - min >= (spec.width - 2 * spec.margin.side) * FILL_WIDTH;
+}
 
 export interface BuildPose {
   fov: number;
@@ -85,8 +102,9 @@ export function buildPose(fovDeg: number, width: number, height: number, safeBot
   // ring squashes), then give up part of the HUD/tray room: the closest approximation, not exact.
   for (const room of ROOM_STEPS) {
     for (const polar of POLAR_STEPS) {
-      const { distance, lift } = liftedFit(specFor(fovDeg, width, height, safeBottom, polar, room), ring, []);
-      if (distance <= FIT_FAR) return { fov: fovDeg, polar, distance, lift };
+      const spec = specFor(fovDeg, width, height, safeBottom, polar, room);
+      const { distance, lift } = liftedFit(spec, ring, []);
+      if (distance <= FIT_FAR || fillsWidth(spec, distance, lift)) return { fov: fovDeg, polar, distance, lift };
     }
   }
   // Even a squashed ring without margins does not fit (a screen shorter than the ring is deep).
