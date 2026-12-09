@@ -66,3 +66,7 @@ body=$(printf '%s\n\n%s\n\n결과 폴더: `%s` · 대상 %s장: %s' "$head_line"
 
 gh pr comment "$pr" --repo "$repo" --body "$body" >/dev/null
 echo "neon art critique $verdict for $sha ($runname) (PR #$pr, posted as $agent)"
+# The comment is stage evidence (#162); comments do not re-trigger pr-check. A failure here
+# only warns: the critique is already posted.
+bash scripts/pr-check-rerun.sh "$pr" ||
+  echo "neon-art-critique: 경고 — pr-check 재실행 실패. scripts/pr-check-rerun.sh $pr 를 다시 돌린다" >&2

@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# PR metadata rules for the pr-check workflow. Pure function of its inputs (no network).
+# PR metadata rules for the pr-check workflow.
 # Usage: pr-check.sh <pr.json> <reviews.json> <dev-flow> [<release-compare-status>]
 #   dev-flow: repo variable DEV_FLOW; only "on" turns on the dev/release rules (plan 010 C).
 #   release-compare-status: GitHub compare status of dev...<head sha> ("behind"/"identical"
 #   mean the head is in dev's history). Only read for base main under DEV_FLOW=on.
+# Stage evidence (#162) is the one part that reads GitHub: from stage:playtest on, a non-draft
+# PR's files, comments and compares come through `gh api` (GH_TOKEN from the workflow step).
+# Evidence that cannot be read counts as missing (fail closed).
 # Prints one error per line and exits 1 when any rule fails.
 set -uo pipefail
 pr=$(cat "$1") || exit 2
@@ -65,6 +68,105 @@ same_repo() { # head branch lives in this repository (a fork's `main` is not our
   jq -e '(.head.repo.full_name // "") != "" and .head.repo.full_name == .base.repo.full_name' <<<"$pr" >/dev/null
 }
 
+# --- Stage evidence (#162): the work a stage stands for left its comment on a commit the head
+# still contains. Only the agent account's comments (and the deploy bot's Preview) count.
+AGENT=chillingdaisy-worker1
+DOC_FILE='startswith("docs/") or endswith(".md")'
+SCREEN_FILE='test("^src/(scene|ui)/") or . == "src/index.css"'
+since() { # since <sha in a comment>: head | docs (only docs changed since) | code | out
+  local ev c
+  ev=$(tr 'A-F' 'a-f' <<<"$1")
+  [[ "$ev" =~ ^[0-9a-f]{7,40}$ ]] || { echo out; return; }
+  [[ "$sha" == "$ev"* ]] && { echo head; return; }
+  c=$(gh api "repos/$repo/compare/$ev...$sha" 2>/dev/null) || { echo out; return; }
+  jq -r "if .status == \"identical\" then \"head\" elif .status != \"ahead\" then \"out\"
+    elif (.files | length) >= 300 then \"code\"
+    elif all(.files[]; [.filename, (.previous_filename // empty)] | all($DOC_FILE)) then \"docs\"
+    else \"code\" end" <<<"$c" 2>/dev/null || echo out
+}
+latest() { # latest <kind>: "<sha>\t<qa verdict>" of the newest trusted comment of that kind
+  # kinds: qa, play (playtest summary), defer ('## 플레이테스트 · <SHA> · 미룸(<사유>)'), art (any
+  # neon art critique), run (a playtest's, not a snapshot's), preview (the deploy bot's).
+  # The second field is "pass" for a QA pass or a deferral with a reason. Empty when none.
+  jq -r --arg kind "$1" --arg agent "$AGENT" '
+    def hexsha: gsub("`|\\s"; "") | select(test("^[0-9a-fA-F]{7,40}$"));
+    [ .[] | {login: .user.login, body: ((.body // "") | gsub("\r"; ""))}
+      | ((.body | split("\n")[0]) // "" | split(" · ")) as $f
+      | if $kind == "preview" then
+          select(.login == "github-actions[bot]" and (.body | startswith("<!-- preview-url -->")))
+          | [ ((.body | capture("대상 커밋: *`(?<s>[0-9a-fA-F]+)`").s) // "-"), "" ]
+        else select(.login == $agent)
+          | if $kind == "qa" then select(.body | startswith("## QA ·"))
+              | [ ([$f[1:][] | hexsha] | last // "-"), (if (.body | test("판정: *통과")) then "pass" else "fail" end) ]
+            elif $kind == "play" or $kind == "defer" then select(.body | startswith("## 플레이테스트"))
+              | ($f[2:] | join(" · ") | gsub("`"; "")) as $tag
+              | select(($tag | startswith("미룸")) == ($kind == "defer"))
+              | [ ([$f[1:][] | hexsha] | first // "-"),
+                  (if ($tag | test("^미룸\\((?<r>.*\\S.*)\\)\\s*$")) then "pass" else "fail" end) ]
+            else select((.body | startswith("## neon art critique ·"))
+                and ($kind == "art" or (($f[2] // "") | contains("-snap-") | not)))
+              | [ (($f[1] // "") | hexsha // "-"), "" ]
+            end
+        end
+      | @tsv ] | last // empty' <<<"$comments"
+}
+need() { # need <what> <how to leave it> <kind> <accepted since-values>
+  local row ev verdict where
+  row=$(latest "$3")
+  if [ -z "$row" ]; then
+    errors+=("증거 없음: $1. $2"); return
+  fi
+  ev=${row%%$'\t'*}; verdict=${row#*$'\t'}
+  where=$(since "$ev")
+  case " $4 " in
+    *" $where "*) ;;
+    *) case "$where" in
+         code) errors+=("증거가 낡음: $1(${ev:0:7}) 뒤에 코드가 바뀌었습니다(head ${sha:0:7}). $2") ;;
+         *) errors+=("증거가 head에 없음: $1(${ev:0:7})의 커밋이 head ${sha:0:7}의 기록에 없습니다(강제 push 등). $2") ;;
+       esac
+       return ;;
+  esac
+  if [ "$3" = qa ] && [ "$verdict" != pass ]; then
+    errors+=("QA 반려: 마지막 QA 코멘트(${ev:0:7})의 판정이 통과가 아닙니다. 고친 뒤 QA가 다시 확인하고 $2")
+  fi
+  if [ "$3" = defer ] && [ "$verdict" != pass ]; then
+    errors+=("미룸 사유 없음: 플레이테스트 미룸 표식(${ev:0:7})에 사유가 비어 있습니다. $2")
+  fi
+}
+check_stage_evidence() {
+  local stage files code screen
+  [ "$(count_prefix stage:)" -eq 1 ] || return 0
+  [ "$(jq '.draft == true' <<<"$pr")" = false ] || return 0 # comparison drafts never merge
+  stage=$(jq -r '[.labels[].name | select(startswith("stage:"))][0]' <<<"$pr")
+  case "$stage" in stage:playtest | stage:code-review) ;; *) return 0 ;; esac
+  repo=$(jq -r '.base.repo.full_name' <<<"$pr"); num=$(jq -r '.number' <<<"$pr")
+  if ! files=$(gh api --paginate "repos/$repo/pulls/$num/files?per_page=100" 2>/dev/null | jq -cs 'add // []') ||
+    ! comments=$(gh api --paginate "repos/$repo/issues/$num/comments?per_page=100" 2>/dev/null | jq -cs 'add // []'); then
+    errors+=("단계 증거(PR 파일·코멘트)를 읽지 못했습니다(gh api 실패). 워크플로를 다시 실행하세요.")
+    return
+  fi
+  code=$(jq "any(.[]; [.filename, (.previous_filename // empty)] | any(($DOC_FILE) | not))" <<<"$files")
+  screen=$(jq "any(.[]; [.filename, (.previous_filename // empty)] | any(($SCREEN_FILE) and (($DOC_FILE) | not)))" <<<"$files")
+  local preview_how="Preview 배포(deploy 워크플로)가 head에 끝나면 배포 봇이 preview-url 코멘트를 갱신합니다. 그 뒤 Approve하면 다시 판정합니다."
+  if large; then
+    [ "$code" = true ] || return 0
+    need "QA 통과 코멘트" "'## QA · <이름> · <SHA>' + '판정: 통과' 코멘트를 에이전트 계정으로 남기세요." qa "head docs code"
+    [ "$stage" = stage:code-review ] && [ "$screen" = true ] || return 0
+    local before=${#errors[@]}
+    need "플레이테스트 요약 코멘트" "Preview에서 playtest 스킬로 돌리고 '## 플레이테스트 · <SHA>' 요약 코멘트를 남기세요." play "head docs code"
+    need "플레이테스트 neon 아트 크리틱" "scripts/neon-art-critique.sh <PR> <결과 폴더>로 남기세요." run "head docs code"
+    if [ "${#errors[@]}" -gt "$before" ] && [ -n "$(latest defer)" ]; then
+      # A deferral stands in for both, judged on its own (#162 decision 12/9).
+      if [ "$before" -eq 0 ]; then errors=(); else errors=("${errors[@]:0:$before}"); fi
+      need "head의 플레이테스트 미룸 표식" "플레이 가능한 기능이 없어 미룬다면 '## 플레이테스트 · <SHA> · 미룸(<사유>)'를 에이전트 계정으로 남기세요(그 뒤 바뀐 것이 문서뿐이면 앞 SHA도 됩니다)." defer "head docs"
+    fi
+    need "head의 Preview(preview-url 코멘트)" "$preview_how" preview "head docs"
+  elif [ "$stage" = stage:code-review ] && [ "$screen" = true ]; then
+    need "head의 스냅샷 크리틱" "화면(src/scene·src/ui·src/index.css)을 바꾼 small PR은 Preview 배포 뒤 scripts/snapshot-critique.sh <PR>로 남기세요(그 뒤 바뀐 것이 문서뿐이면 앞 SHA도 됩니다)." art "head docs"
+    need "head의 Preview(preview-url 코멘트)" "$preview_how" preview "head docs"
+  fi
+}
+
 if [ "$flow" = on ] && [ "$base" = main ]; then
   # Only snapshots cut from dev go to main (plan 010 C).
   case "$ref" in
@@ -93,6 +195,7 @@ else
   if [ "$flow" = on ] && [ "$base" = dev ] && large && ! user_approved_head; then
     errors+=("dev로 가는 size:large PR은 head ${sha:0:7}에 사용자(mzlikesb) Approve가 있어야 합니다.")
   fi
+  check_stage_evidence
 fi
 
 if [ "${#errors[@]}" -gt 0 ]; then

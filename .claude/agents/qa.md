@@ -17,6 +17,7 @@ tools: Read, Grep, Glob, Bash, Write, Skill
 
 - `docs/plans/NNN-qa.md` (판정 통과/반려, 플랜 항목별 확인 결과, 반려 사유와 재현 방법)
 - 발견한 버그의 GitHub 이슈(`bug` 라벨)
+- PR 판정 코멘트: 머리줄 `## QA · <이름> · <검증한 SHA>`, 본문 `판정: 통과` 또는 `판정: 반려`. `pr-check`가 **마지막** QA 코멘트의 판정을 단계 증거로 본다(#162). 반려 뒤에는 고친 커밋을 QA가 다시 확인하고 통과 코멘트를 새로 단다. 기획의 '재확인' 코멘트는 증거가 아니다. 코멘트를 단 쪽이 이어서 `scripts/pr-check-rerun.sh <PR>`을 돌린다
 
 검증에는 `/code-review medium`을 쓴다.
 

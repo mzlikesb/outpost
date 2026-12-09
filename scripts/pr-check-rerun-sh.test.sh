@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Checks pr-check-rerun.sh (re-judge after evidence comments, #162) with a fake gh.
+# pr-check-rerun.test.sh is the workflow's pr-check-rerun.jq; this file is the agent helper.
+set -uo pipefail
+cd "$(dirname "$0")"
+fail=0
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/gh" <<'GH'
+#!/usr/bin/env bash
+# FAKE_RUNS: rows separated by "|", one per `run list` call (the last one repeats).
+echo "$*" >>"$FAKE_DIR/log"
+case "$1 $2" in
+  "pr view") [ -z "${FAKE_PR_FAIL:-}" ] || exit 1; echo c9eb9795374a1b2c3d4e5f60718293a4b5c6d7e8 ;;
+  "run list")
+    n=$(cat "$FAKE_DIR/n" 2>/dev/null || echo 0); echo $((n + 1)) >"$FAKE_DIR/n"
+    IFS='|' read -r -a rows <<<"$FAKE_RUNS"
+    i=$n; [ "$i" -lt "${#rows[@]}" ] || i=$((${#rows[@]} - 1))
+    if [ "$i" -ge 0 ]; then printf "%s\n" "${rows[$i]}"; fi ;;
+  "run rerun") [ -z "${FAKE_RERUN_FAIL:-}" ] || exit 1 ;;
+esac
+GH
+cat >"$tmp/bin/sleep" <<'SL'
+#!/usr/bin/env bash
+echo "sleep $*" >>"$FAKE_DIR/log"
+SL
+chmod +x "$tmp/bin/gh" "$tmp/bin/sleep"
+export PATH="$tmp/bin:$PATH" FAKE_DIR="$tmp"
+
+check() { # check <name> <want-exit> <runs> <want rerun line or "none"> [pr]
+  rm -f "$tmp/log" "$tmp/n"
+  local code got
+  FAKE_RUNS="$3" bash pr-check-rerun.sh "${5:-187}" >"$tmp/out" 2>&1; code=$?
+  got=$(grep '^run rerun' "$tmp/log" 2>/dev/null || echo none)
+  if [ "$code" = "$2" ] && [ "$got" = "$4" ]; then echo "ok   $1"
+  else echo "FAIL $1 (exit $code want $2; rerun [$got] want [$4]; out: $(cat "$tmp/out"))"; fail=1; fi
+}
+
+check "failed latest run is re-run (failed jobs only)" 0 "41 completed failure" "run rerun 41 --failed"
+check "timed-out run is re-run" 0 "42 completed timed_out" "run rerun 42 --failed"
+check "passing run is left" 0 "43 completed success" none
+check "cancelled run is left (does not block a merge)" 0 "44 completed cancelled" none
+check "running run: wait, then re-run its failure" 0 "45 in_progress null|45 queued null|45 completed failure" "run rerun 45 --failed"
+check "running run: wait, then leave its success" 0 "46 in_progress null|46 completed success" none
+PR_CHECK_RERUN_WAIT=20 check "running run past the wait is an error" 1 "47 in_progress null" none
+grep -c '^sleep' "$tmp/log" | grep -qx 2 && echo "ok   waits in 10s steps up to the limit" || { echo "FAIL sleep count: $(cat "$tmp/log")"; fail=1; }
+check "no run on head" 0 "" none
+check "no run on head (null row)" 0 "null null null" none
+check "bad run id is refused" 1 "x1 completed failure" none
+check "not a PR number" 2 "41 completed failure" none "12;x"
+FAKE_RERUN_FAIL=1 check "rerun error is an error" 1 "41 completed failure" "run rerun 41 --failed"
+FAKE_PR_FAIL=1 check "gh pr view error is an error" 1 "41 completed failure" none
+check "looks up the head commit's pr-check runs" 0 "41 completed success" none
+grep -q -- 'run list --workflow pr-check.yml --commit c9eb9795374a1b2c3d4e5f60718293a4b5c6d7e8' "$tmp/log" &&
+  echo "ok   run list args" || { echo "FAIL run list args: $(cat "$tmp/log")"; fail=1; }
+
+exit "$fail"
