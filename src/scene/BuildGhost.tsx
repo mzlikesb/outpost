@@ -24,7 +24,7 @@ import {
   type Cell,
 } from '../../shared/build';
 import { selectBlackout, selectPlaced, useStore } from '../store';
-import { buildInsets, chipLayout, type Pt } from '../ui/buildGesture';
+import { buildInsets, chipLayout, type Pt, type Rect } from '../ui/buildGesture';
 import { gridShown, shownGhost } from '../ui/build';
 import { useShallow } from 'zustand/react/shallow';
 import { useBuild } from '../ui/buildStore';
@@ -119,6 +119,34 @@ const v = new Vector3();
 const topPt: Pt = { x: 0, y: 0 };
 const last = { el: null as HTMLElement | null, left: NaN, top: NaN };
 
+/** How often (ms) the fault labels on screen are looked up again; their boxes are read every frame. */
+const LABEL_LOOKUP_MS = 250;
+const labelLook = { at: -Infinity, els: [] as HTMLElement[] };
+const labelRects: Rect[] = [];
+const labelPool: Rect[] = [];
+
+/** The boxes of the fault labels (`⚠` badge and dots) now on screen, for the chips to keep clear of (#177). */
+function visibleLabelRects(now: number): readonly Rect[] {
+  if (now - labelLook.at >= LABEL_LOOKUP_MS) {
+    labelLook.at = now;
+    labelLook.els = Array.from(document.querySelectorAll<HTMLElement>('.fx-badge, .fx-dot'));
+  }
+  labelRects.length = 0;
+  for (const el of labelLook.els) {
+    if (!el.isConnected) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0) continue;
+    const slot =
+      labelPool[labelRects.length] ?? (labelPool[labelRects.length] = { left: 0, top: 0, right: 0, bottom: 0 });
+    slot.left = r.left;
+    slot.top = r.top;
+    slot.right = r.right;
+    slot.bottom = r.bottom;
+    labelRects.push(slot);
+  }
+  return labelRects;
+}
+
 /** Client px of a world point, into `out` (no allocation: called every frame). */
 function toScreen(
   camera: Camera,
@@ -168,7 +196,7 @@ function GhostLayer() {
     toScreen(state.camera, size, x, 0, z, buildBridge.foot);
     const el = buildBridge.chips;
     if (!el) return;
-    const box = chipLayout(topPt, buildBridge.foot, insets, buildBridge.chipBox);
+    const box = chipLayout(topPt, buildBridge.foot, insets, buildBridge.chipBox, visibleLabelRects(performance.now()));
     if (el === last.el && Math.abs(box.left - last.left) < 0.5 && Math.abs(box.top - last.top) < 0.5) return;
     last.el = el;
     last.left = box.left;

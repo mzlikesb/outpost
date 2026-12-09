@@ -119,14 +119,86 @@ export interface ChipBox {
  * `hudBottom + EDGE_PX`; pushed sideways to stay `EDGE_PX` inside the screen. Writes into `out`
  * when given (the scene calls it every frame) and returns it.
  */
-export function chipLayout(top: Pt, foot: Pt, insets: BuildInsets, out?: ChipBox): ChipBox {
+export function chipLayout(
+  top: Pt,
+  foot: Pt,
+  insets: BuildInsets,
+  out?: ChipBox,
+  labels: readonly Rect[] = NO_RECTS,
+): ChipBox {
   const half = CHIP_ROW_W / 2;
   const o = out ?? { left: 0, top: 0, flipped: false };
   const above = top.y - CHIP_LIFT - CHIP_H;
   o.flipped = above < insets.hudBottom + EDGE_PX;
   o.top = o.flipped ? foot.y + CHIP_LIFT : above;
   o.left = Math.min(Math.max(top.x - half, EDGE_PX), insets.width - EDGE_PX - CHIP_ROW_W);
+  if (labels.length > 0 && chipOverlaps(o.left, o.top, labels))
+    clearOfLabels(o, above, foot.y + CHIP_LIFT, insets, labels);
   return o;
+}
+
+const NO_RECTS: readonly Rect[] = [];
+
+/** The chip row at (`left`, `top`) covers part of a label (touching edges do not count). */
+export function chipOverlaps(left: number, top: number, labels: readonly Rect[]): boolean {
+  for (const r of labels) {
+    if (left < r.right && left + CHIP_ROW_W > r.left && top < r.bottom && top + CHIP_H > r.top) return true;
+  }
+  return false;
+}
+
+/**
+ * Moves the row off the fault labels (#177): the other side of the ghost, then beside each label,
+ * on either side, on both sides of the ghost. Keeps the plain place when nothing is clear, and
+ * never leaves the screen or reaches into the HUD gap. No allocation: this runs every frame.
+ */
+function clearOfLabels(
+  o: ChipBox,
+  aboveTop: number,
+  belowTop: number,
+  insets: BuildInsets,
+  labels: readonly Rect[],
+): void {
+  const minLeft = EDGE_PX;
+  const maxLeft = insets.width - EDGE_PX - CHIP_ROW_W;
+  const aboveOk = aboveTop >= insets.hudBottom + EDGE_PX;
+  const baseLeft = o.left;
+  for (let pass = 0; pass < 2; pass++) {
+    // pass 0: the row's own x; pass 1: beside each label.
+    const lefts = pass === 0 ? 1 : labels.length * 2;
+    for (let i = 0; i < lefts; i++) {
+      let left = baseLeft;
+      if (pass === 1) {
+        const r = labels[i >> 1];
+        if (!r) continue;
+        left = i % 2 === 0 ? r.left - EDGE_PX - CHIP_ROW_W : r.right + EDGE_PX;
+      }
+      if (left < minLeft || left > maxLeft) continue;
+      for (let side = 0; side < 2; side++) {
+        const flipped = side === 0 ? o.flipped : !o.flipped;
+        if (!flipped && !aboveOk) continue;
+        const t = flipped ? belowTop : aboveTop;
+        if (chipOverlaps(left, t, labels)) continue;
+        o.left = left;
+        o.top = t;
+        o.flipped = flipped;
+        return;
+      }
+    }
+  }
+  // Wide labels on both sides: stack the row just above or just below a label, still inside the screen.
+  const minTop = insets.hudBottom + EDGE_PX;
+  const maxTop = insets.trayTop - CHIP_H;
+  for (const r of labels) {
+    for (let side = 0; side < 2; side++) {
+      const t = side === 0 ? r.top - EDGE_PX - CHIP_H : r.bottom + EDGE_PX;
+      if (t < minTop || t > maxTop || chipOverlaps(baseLeft, t, labels)) continue;
+      o.left = baseLeft;
+      o.top = t;
+      return;
+    }
+  }
+  // Nothing clear: keep the plain place.
 }
 
 /** The two chips' rectangles, [짓기] then [취소]. */
