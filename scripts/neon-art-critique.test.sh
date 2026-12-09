@@ -36,7 +36,7 @@ check "home shortened" "$got" '~/x/a.png'
 repo="$tmp/repo"
 mkdir -p "$repo/.claude/prompts" "$repo/scripts" "$tmp/bin" "$tmp/log"
 cp "$root/.claude/prompts/neon-art-critique.md" "$repo/.claude/prompts/"
-cp "$root/scripts/neon-art-critique.sh" "$root/scripts/neon-lib.sh" "$repo/scripts/"
+cp "$root/scripts/neon-art-critique.sh" "$root/scripts/neon-lib.sh" "$root/scripts/pr-check-rerun.sh" "$repo/scripts/"
 git -C "$repo" init -q
 git -C "$repo" -c user.email=a@b -c user.name=t commit -q --allow-empty -m init
 cat >"$tmp/bin/gh" <<'STUB'
@@ -45,6 +45,9 @@ case "$1 $2" in
   "repo view") echo o/r ;;
   "api user") echo "${FAKE_GH_USER:-chillingdaisy-worker1}" ;;
   "pr comment") while [ $# -gt 0 ]; do [ "$1" = --body ] && printf '%s' "$2" >"$FAKE_LOG/body"; shift; done ;;
+  "pr view") echo c9eb979 ;;
+  "run list") echo "${FAKE_RUN:-51 completed failure}" ;;
+  "run rerun") echo "$*" >>"$FAKE_LOG/rerun"; [ -z "${FAKE_RERUN_FAIL:-}" ] || exit 1 ;;
 esac
 STUB
 cat >"$tmp/bin/agy" <<'STUB'
@@ -96,6 +99,19 @@ case "$head1" in *'· skipped') echo "ok   skipped header" ;; *) echo "FAIL skip
 grep -q 'quota exceeded' "$tmp/log/body"
 check "skipped reason" "$?" 0
 
+# After posting, the PR head's failed pr-check run is re-run (#162); its failure only warns.
+grep -qx 'run rerun 51 --failed' "$tmp/log/rerun"
+check "re-runs the head's failed pr-check after posting" "$?" 0
+rm -f "$tmp/log/body" "$tmp/log/rerun"
+run env FAKE_RERUN_FAIL=1
+check "rerun failure keeps the exit code" "$?" 0
+[ -s "$tmp/log/body" ] && grep -q '경고' "$tmp/log/out"
+check "rerun failure only warns" "$?" 0
+
+rm -f "$tmp/log/body" "$tmp/log/rerun"
+run env FAKE_GH_USER=someone
+[ ! -e "$tmp/log/rerun" ]
+check "wrong gh account re-runs nothing" "$?" 0
 rm -f "$tmp/log/body"
 run env FAKE_GH_USER=someone
 [ ! -e "$tmp/log/body" ]

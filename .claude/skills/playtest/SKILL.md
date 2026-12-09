@@ -17,7 +17,7 @@ description: 기획 에이전트가 PR을 stage:playtest로 넘길 때 쓰는 �
 scripts/playtest.sh https://pr-N-outpost.<계정>.workers.dev
 ```
 
-- 그 PR의 Preview 코멘트(`Preview 배포` 봇 코멘트)에 적힌 `대상 커밋`을 `--sha <SHA>`로 넘긴다(`scripts/playtest.sh --sha <SHA> <URL>`). 결과 폴더의 `run.json`(대상 URL, 시작 시각, sha)에 남아 4단계 neon 아트 크리틱이 테스트한 커밋으로 쓴다
+- 검증할 커밋을 `--sha <SHA>`로 넘긴다(`scripts/playtest.sh --sha <SHA> <URL>`, 생략하면 PR head). 실행기는 시작 전에 Preview 코멘트(`Preview 배포` 봇 코멘트)의 `대상 커밋`과 앞 7자를 대조하고, 다르면 20초 간격으로 최대 10분 기다리다 페르소나를 띄우지 않고 실패한다(`scripts/preview-wait.sh`, `snapshot-critique.sh`와 같은 규칙). sha는 결과 폴더의 `run.json`(대상 URL, 시작 시각, sha)에 남아 4단계 neon 아트 크리틱이 테스트한 커밋으로 쓴다
 - 기본은 3명 동시다. 한도·부하로 실패하면 `--serial`로 다시 돌린다
 - 페르소나만 고르려면 URL 뒤에 이름을 준다(`phone-casual`, `pc-dev`, `first-visitor`)
 - 마지막 줄이 결과 폴더(`~/.local/share/outpost-playtests/pr-N-<시각>/`)다. 안에 페르소나별 `report.md`(머리에 상태·실행 모드·기기·시간·토큰)와 스크린샷이 있다. 저장소에 커밋하지 않는다. 실행기는 홈을 `~`로 줄여 찍는다
@@ -40,6 +40,9 @@ scripts/playtest.sh https://pr-N-outpost.<계정>.workers.dev
 ## 3. PR에 요약 코멘트
 
 `gh pr comment N --body-file <파일>`로 단다. 이것이 공유되는 기록이다.
+
+- 머리줄은 `## 플레이테스트 · <테스트한 SHA>`(다시 돌리면 `## 플레이테스트 2차 · <SHA>`)다. `pr-check`가 이 줄과 4단계 크리틱을 단계 증거로 대조한다(#162). 화면을 바꿨지만 플레이 가능한 기능이 없어 미룰 때는 `## 플레이테스트 · <head SHA> · 미룸(<사유>)` 한 줄을 남긴다(사유가 비면 증거가 아니다)
+- 요약·미룸 코멘트를 단 뒤 `scripts/pr-check-rerun.sh N`을 돌린다(코멘트는 pr-check를 다시 돌리지 않는다). 4단계 크리틱과 small 스냅샷 크리틱은 스크립트가 알아서 돌린다
 
 - 페르소나별 한 줄(상태와 핵심 지적)
 - 올린 이슈 번호(또는 "지적 없음")

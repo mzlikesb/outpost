@@ -21,25 +21,25 @@ import {
 } from './snapshot-lib.mjs';
 
 test('URL guard: Preview and localhost pass, production and others are rejected', () => {
-  assert.equal(parseTarget('https://pr-64-outpost.mintzzzzz42.workers.dev')?.label, 'pr-64');
+  assert.equal(parseTarget('https://pr-64-outpost.dongyopark.workers.dev')?.label, 'pr-64');
   assert.equal(parseTarget('http://localhost:8787')?.label, 'local');
-  assert.equal(parseTarget('https://outpost.mintzzzzz42.workers.dev'), null);
+  assert.equal(parseTarget('https://outpost.dongyopark.workers.dev'), null);
   assert.equal(parseTarget('https://example.com'), null);
   assert.equal(parseTarget('nonsense'), null);
 });
 
 test('URL guard: dev staging passes as "dev", look-alikes do not', () => {
-  assert.deepEqual(parseTarget('https://dev-outpost.mintzzzzz42.workers.dev'), {
-    origin: 'https://dev-outpost.mintzzzzz42.workers.dev',
+  assert.deepEqual(parseTarget('https://dev-outpost.dongyopark.workers.dev'), {
+    origin: 'https://dev-outpost.dongyopark.workers.dev',
     label: 'dev',
   });
-  assert.equal(parseTarget('https://dev-outpost.mintzzzzz42.workers.dev/')?.label, 'dev');
-  assert.equal(parseTarget('http://dev-outpost.mintzzzzz42.workers.dev'), null);
-  assert.equal(parseTarget('https://dev-outpost.mintzzzzz42.workers.dev/?perf'), null);
-  assert.equal(parseTarget('https://dev-outpost.mintzzzzz42.workers.dev/x'), null);
-  assert.equal(parseTarget('https://xdev-outpost.mintzzzzz42.workers.dev'), null);
-  assert.equal(parseTarget('https://dev-outpost.mintzzzzz42.workers.dev.evil.com'), null);
-  assert.equal(parseTarget('https://dev-outpost.mintzzzzz42.workers.dev:8443'), null);
+  assert.equal(parseTarget('https://dev-outpost.dongyopark.workers.dev/')?.label, 'dev');
+  assert.equal(parseTarget('http://dev-outpost.dongyopark.workers.dev'), null);
+  assert.equal(parseTarget('https://dev-outpost.dongyopark.workers.dev/?perf'), null);
+  assert.equal(parseTarget('https://dev-outpost.dongyopark.workers.dev/x'), null);
+  assert.equal(parseTarget('https://xdev-outpost.dongyopark.workers.dev'), null);
+  assert.equal(parseTarget('https://dev-outpost.dongyopark.workers.dev.evil.com'), null);
+  assert.equal(parseTarget('https://dev-outpost.dongyopark.workers.dev:8443'), null);
 });
 
 test('perf URL adds ?perf to the origin', () => {

@@ -24,7 +24,7 @@ import {
   type Cell,
 } from '../../shared/build';
 import { selectBlackout, selectPlaced, useStore } from '../store';
-import { buildInsets, chipLayout, type Pt } from '../ui/buildGesture';
+import { buildInsets, chipLayout, type Pt, type Rect } from '../ui/buildGesture';
 import { gridShown, shownGhost } from '../ui/build';
 import { useShallow } from 'zustand/react/shallow';
 import { useBuild } from '../ui/buildStore';
@@ -119,6 +119,29 @@ const v = new Vector3();
 const topPt: Pt = { x: 0, y: 0 };
 const last = { el: null as HTMLElement | null, left: NaN, top: NaN };
 
+/** How often (ms) the fault labels' boxes are measured, off the frame loop (#177, #190). */
+const LABEL_MEASURE_MS = 100;
+/** The measured boxes, read by the frame loop as they are: it looks up and measures nothing itself. */
+const labelRects: Rect[] = [];
+const labelPool: Rect[] = [];
+
+/** Looks up the fault labels (`⚠` badge and dots) now on screen and caches their boxes. Not for `useFrame`: it allocates. */
+function measureLabels(): void {
+  let n = 0;
+  for (const el of document.querySelectorAll<HTMLElement>('.fx-badge, .fx-dot')) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0) continue;
+    const slot = labelPool[n] ?? (labelPool[n] = { left: 0, top: 0, right: 0, bottom: 0 });
+    slot.left = r.left;
+    slot.top = r.top;
+    slot.right = r.right;
+    slot.bottom = r.bottom;
+    n++;
+  }
+  labelRects.length = n;
+  for (let i = 0; i < n; i++) labelRects[i] = labelPool[i]!;
+}
+
 /** Client px of a world point, into `out` (no allocation: called every frame). */
 function toScreen(
   camera: Camera,
@@ -156,6 +179,18 @@ function GhostLayer() {
     if (open) for (const k of BUILDABLE_KINDS) useGLTF.preload(`/models/${k}.glb`, DRACO);
   }, [open]);
 
+  // The labels' boxes are measured on a timer while a ghost rests; the frame loop only reads the cache.
+  const resting = open && ghost !== null;
+  useEffect(() => {
+    if (!resting) {
+      labelRects.length = 0;
+      return;
+    }
+    measureLabels();
+    const id = setInterval(measureLabels, LABEL_MEASURE_MS);
+    return () => clearInterval(id);
+  }, [resting]);
+
   // While a ghost rests, its screen points follow the camera so the chips and the re-drag stay on it.
   useFrame((state) => {
     const s = useBuild.getState().state;
@@ -168,7 +203,7 @@ function GhostLayer() {
     toScreen(state.camera, size, x, 0, z, buildBridge.foot);
     const el = buildBridge.chips;
     if (!el) return;
-    const box = chipLayout(topPt, buildBridge.foot, insets, buildBridge.chipBox);
+    const box = chipLayout(topPt, buildBridge.foot, insets, buildBridge.chipBox, labelRects);
     if (el === last.el && Math.abs(box.left - last.left) < 0.5 && Math.abs(box.top - last.top) < 0.5) return;
     last.el = el;
     last.left = box.left;

@@ -54,8 +54,8 @@ test('defaults match T0', () => {
 // ---------- URL ----------
 
 test('parseTarget accepts Preview and localhost', () => {
-  assert.deepEqual(parseTarget('https://pr-30-outpost.mintzzzzz42.workers.dev'), {
-    origin: 'https://pr-30-outpost.mintzzzzz42.workers.dev',
+  assert.deepEqual(parseTarget('https://pr-30-outpost.dongyopark.workers.dev'), {
+    origin: 'https://pr-30-outpost.dongyopark.workers.dev',
     label: 'pr-30',
   });
   assert.deepEqual(parseTarget('https://pr-7-outpost.some-acct.workers.dev/'), {
@@ -68,13 +68,13 @@ test('parseTarget accepts Preview and localhost', () => {
 
 test('parseTarget rejects production and look-alikes', () => {
   for (const url of [
-    'https://outpost.mintzzzzz42.workers.dev', // production
-    'https://outpost.mintzzzzz42.workers.dev/?pr-1-outpost',
-    'http://pr-30-outpost.mintzzzzz42.workers.dev', // not https
-    'https://pr-30-outpost.mintzzzzz42.workers.dev.evil.com',
-    'https://pr-x-outpost.mintzzzzz42.workers.dev',
-    'https://pr-30-other.mintzzzzz42.workers.dev',
-    'https://user:pw@pr-30-outpost.mintzzzzz42.workers.dev',
+    'https://outpost.dongyopark.workers.dev', // production
+    'https://outpost.dongyopark.workers.dev/?pr-1-outpost',
+    'http://pr-30-outpost.dongyopark.workers.dev', // not https
+    'https://pr-30-outpost.dongyopark.workers.dev.evil.com',
+    'https://pr-x-outpost.dongyopark.workers.dev',
+    'https://pr-30-other.dongyopark.workers.dev',
+    'https://user:pw@pr-30-outpost.dongyopark.workers.dev',
     'http://localhost.evil.com:8787',
     'http://evil.com/?localhost',
     'file:///etc/passwd',

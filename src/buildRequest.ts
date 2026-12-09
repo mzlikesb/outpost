@@ -116,6 +116,54 @@ export function placeOutcomeText(outcome: PlaceOutcome, kind: BuildKind, buildOp
   }
 }
 
+/**
+ * The one place request and the one demolish whose wait ran out (#175). The server may still have
+ * done them: an answer with the same id that comes late is told as if it had come in time.
+ */
+export interface Lapsed {
+  place: { reqId: string; kind: BuildKind; cell: Cell } | null;
+  demolishId: string | null;
+}
+
+export const noLapsed: Lapsed = { place: null, demolishId: null };
+
+/** A newer lapse replaces the older one (only one is kept). */
+export function lapsePlace(lapsed: Lapsed, place: PlaceWait): Lapsed {
+  return { ...lapsed, place: { reqId: place.reqId, kind: place.kind, cell: place.cell } };
+}
+
+export function lapseDemolish(lapsed: Lapsed, id: string): Lapsed {
+  return { ...lapsed, demolishId: id };
+}
+
+export interface LateAnswer {
+  lapsed: Lapsed;
+  /** A late `placed(mine)` for the lapsed request: the kind that was built. */
+  built: BuildKind | null;
+  /** The cell of that lapsed request (the ghost it came from). */
+  builtCell: Cell | null;
+  /** A late `demolished(mine)` for the lapsed id. */
+  demolished: boolean;
+}
+
+/** Matches a message against what lapsed. A snapshot is the truth and forgets it; a match is used once. */
+export function lateAnswer(lapsed: Lapsed, msg: ServerMessage): LateAnswer {
+  const none = { lapsed, built: null, builtCell: null, demolished: false };
+  if (msg.type === 'snapshot') return lapsed === noLapsed ? none : { ...none, lapsed: noLapsed };
+  if (msg.type === 'placed' && msg.mine && lapsed.place && msg.module.reqId === lapsed.place.reqId) {
+    return {
+      lapsed: { ...lapsed, place: null },
+      built: lapsed.place.kind,
+      builtCell: lapsed.place.cell,
+      demolished: false,
+    };
+  }
+  if (msg.type === 'demolished' && msg.mine && lapsed.demolishId !== null && msg.id === lapsed.demolishId) {
+    return { lapsed: { ...lapsed, demolishId: null }, built: null, builtCell: null, demolished: true };
+  }
+  return none;
+}
+
 export type DemolishUi =
   { kind: 'idle' } | { kind: 'holding'; id: string; startedAt: number } | { kind: 'pending'; id: string; wait: Wait };
 
@@ -188,6 +236,9 @@ export function demolishOutcomeText(outcome: DemolishOutcome): string | null {
   if (outcome === 'gone') return '누군가 먼저 철거했어요';
   return outcome === 'retry' ? '다시 눌러 주세요' : null;
 }
+
+/** The line for a demolish whose answer came after the wait ran out. */
+export const LATE_DEMOLISH_TEXT = '철거했어요';
 
 /** The panel closes once the module is torn down (by me or by someone else). */
 export function demolishClosesPanel(outcome: DemolishOutcome): boolean {

@@ -31,7 +31,7 @@ import { initialSync } from './sync';
 import { PICKUP_TIMEOUT_MS, idlePickup, initialChipFx, initialFlight, initialPing } from './parts';
 import { PARTS_CAP, PART_SLOT_MS, partSlot } from '../shared/parts';
 import { shouldShake } from './scene/shake';
-import { BUILD_WAIT_MS, DEMOLISH_HOLD_MS, idleDemolish } from './buildRequest';
+import { BUILD_WAIT_MS, DEMOLISH_HOLD_MS, idleDemolish, noLapsed } from './buildRequest';
 import { initialBuild } from './ui/build';
 import { useBuild } from './ui/buildStore';
 import { SETTLE_MS, freshIds, initialSeen } from './seen';
@@ -708,7 +708,7 @@ describe('building over the wire (012-3b C.5, C.6)', () => {
   const placedBy = (reqId: string, id = 'm1') => ({ id, kind: 'comms' as const, cx: 0, cz: 4, placedAt: T, reqId });
 
   beforeEach(() => {
-    useStore.setState({ placeWait: null, demolish: idleDemolish, selectedPlaced: null });
+    useStore.setState({ placeWait: null, lapsed: noLapsed, demolish: idleDemolish, selectedPlaced: null });
     useBuild.setState({ state: initialBuild });
   });
 
@@ -847,6 +847,137 @@ describe('building over the wire (012-3b C.5, C.6)', () => {
     st().receive({ type: 'buildRejected', reqId: null, id: 'm1', reason: 'invalid' }, DEMOLISH_HOLD_MS + 10, T);
     expect(st().demolish.kind).toBe('idle');
     expect(st().selectedPlaced).toBe('m1');
+  });
+
+  describe('a late answer (#175)', () => {
+    const placedMine = (reqId: string, id = 'm1') =>
+      ({ type: 'placed', version: 6, module: placedBy(reqId, id), parts: 1, mine: true, serverNow: T }) as const;
+    const text = () => (st().feedback.toast ? toastText(st().feedback.toast!) : null);
+    const lapseDemolish = () => {
+      st().pickPlaced('m1');
+      st().dispatchDemolish({ type: 'press', id: 'm1', now: 0, allowed: true });
+      st().dispatchDemolish({ type: 'tick', now: DEMOLISH_HOLD_MS });
+      st().dispatchDemolish({ type: 'tick', now: DEMOLISH_HOLD_MS + BUILD_WAIT_MS });
+    };
+    const lateAt = DEMOLISH_HOLD_MS + BUILD_WAIT_MS + 5;
+
+    it('an answer one ms before the wait runs out is the normal built, nothing lapsed', () => {
+      st().receive(snapshot({ faults: [] }), 0, T);
+      st().sendPlace('comms', cell, 0);
+      const reqId = st().placeWait!.reqId;
+      st().tickBuild(BUILD_WAIT_MS - 1);
+      st().receive(placedMine(reqId), BUILD_WAIT_MS - 1, T);
+      expect(text()).toBe('통신탑을 지었어요');
+      expect(st().lapsed).toEqual(noLapsed);
+    });
+
+    it('an answer after the wait ran out tells it was built and clears the ghost', () => {
+      st().receive(snapshot({ faults: [] }), 0, T);
+      useBuild.getState().dispatch({ type: 'toggle' });
+      st().sendPlace('comms', cell, 0);
+      const reqId = st().placeWait!.reqId;
+      st().tickBuild(BUILD_WAIT_MS);
+      expect(st().placeWait).toBeNull();
+      expect(text()).toBe('다시 해 주세요');
+      st().receive(placedMine(reqId), BUILD_WAIT_MS + 5, T);
+      expect(text()).toBe('통신탑을 지었어요');
+      expect(useBuild.getState().state.ghost).toBeNull();
+      expect(st().lapsed.place).toBeNull();
+    });
+
+    describe('a newer ghost survives the old request answering late (#190)', () => {
+      const drop = (kind: 'comms' | 'oxygen', at: { cx: number; cz: number }) => {
+        const b = useBuild.getState();
+        b.dispatch({ type: 'dragStart', kind });
+        b.dispatch({ type: 'aim', cell: at });
+        b.dispatch({ type: 'release', outcome: 'drop' });
+      };
+      const lapse = () => {
+        st().receive(snapshot({ faults: [] }), 0, T);
+        useBuild.getState().dispatch({ type: 'toggle' });
+        drop('comms', cell);
+        st().sendPlace('comms', cell, 0);
+        const reqId = st().placeWait!.reqId;
+        st().tickBuild(BUILD_WAIT_MS);
+        return reqId;
+      };
+
+      it('a different ghost stays; the toast still shows', () => {
+        const reqId = lapse();
+        drop('oxygen', { cx: 1, cz: 4 });
+        st().receive(placedMine(reqId), BUILD_WAIT_MS + 5, T);
+        expect(text()).toBe('통신탑을 지었어요');
+        expect(useBuild.getState().state.ghost).toEqual({ kind: 'oxygen', cell: { cx: 1, cz: 4 } });
+      });
+
+      it('the same kind on another cell stays', () => {
+        const reqId = lapse();
+        useBuild.getState().dispatch({ type: 'regrab' });
+        useBuild.getState().dispatch({ type: 'aim', cell: { cx: 1, cz: 4 } });
+        useBuild.getState().dispatch({ type: 'release', outcome: 'drop' });
+        st().receive(placedMine(reqId), BUILD_WAIT_MS + 5, T);
+        expect(useBuild.getState().state.ghost).toEqual({ kind: 'comms', cell: { cx: 1, cz: 4 } });
+      });
+
+      it('the same ghost (kind and cell) goes', () => {
+        const reqId = lapse();
+        st().receive(placedMine(reqId), BUILD_WAIT_MS + 5, T);
+        expect(useBuild.getState().state.ghost).toBeNull();
+      });
+    });
+
+    it('a different reqId after the lapse says nothing', () => {
+      st().receive(snapshot({ faults: [] }), 0, T);
+      st().sendPlace('comms', cell, 0);
+      st().tickBuild(BUILD_WAIT_MS);
+      st().receive(placedMine('someOtherReqId0'), BUILD_WAIT_MS + 5, T);
+      expect(text()).toBe('다시 해 주세요');
+    });
+
+    it("someone else's placed with the lapsed reqId (mine false) is not mine", () => {
+      st().receive(snapshot({ faults: [] }), 0, T);
+      st().sendPlace('comms', cell, 0);
+      const reqId = st().placeWait!.reqId;
+      st().tickBuild(BUILD_WAIT_MS);
+      st().receive({ ...placedMine(reqId), mine: false }, BUILD_WAIT_MS + 5, T);
+      expect(text()).toBe('누군가 통신탑을 지었어요');
+    });
+
+    it('a snapshot forgets the lapse', () => {
+      st().receive(snapshot({ faults: [] }), 0, T);
+      st().sendPlace('comms', cell, 0);
+      const reqId = st().placeWait!.reqId;
+      st().tickBuild(BUILD_WAIT_MS);
+      st().receive(snapshot({ faults: [] }), 100, T);
+      expect(st().lapsed).toEqual(noLapsed);
+      st().receive(placedMine(reqId), 200, T);
+      expect(text()).not.toBe('통신탑을 지었어요');
+    });
+
+    it('a late demolished(mine) says 철거했어요 and the panel closes', () => {
+      st().receive(snapshot({ faults: [], placed: [placedBy('r1')] }), 0, T);
+      lapseDemolish();
+      expect(st().demolish.kind).toBe('idle');
+      expect(text()).toBe('다시 눌러 주세요');
+      st().receive(
+        { type: 'demolished', version: 7, id: 'm1', parts: 3, refunded: 1, mine: true, serverNow: T },
+        lateAt,
+        T,
+      );
+      expect(text()).toBe('철거했어요');
+      expect(st().selectedPlaced).toBeNull();
+    });
+
+    it('a late demolished of another id says nothing extra', () => {
+      st().receive(snapshot({ faults: [], placed: [placedBy('r1'), placedBy('r2', 'm2')] }), 0, T);
+      lapseDemolish();
+      st().receive(
+        { type: 'demolished', version: 7, id: 'm2', parts: 3, refunded: 1, mine: true, serverNow: T },
+        lateAt,
+        T,
+      );
+      expect(text()).not.toBe('철거했어요');
+    });
   });
 
   it('my build and my demolish move the parts chip (-1 / +1)', () => {

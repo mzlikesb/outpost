@@ -40,7 +40,13 @@ import {
   idleDemolish,
   newReqId,
   demolishClosesPanel,
+  LATE_DEMOLISH_TEXT,
   demolishOutcomeText,
+  lapseDemolish,
+  lapsePlace,
+  lateAnswer,
+  noLapsed,
+  type Lapsed,
   placeOutcomeText,
   reduceDemolish,
   reducePlace,
@@ -103,6 +109,8 @@ export interface Store {
   selectedPlaced: string | null;
   /** My `place` waiting for the server's answer (plan 012 C.5). Survives the build UI closing. */
   placeWait: PlaceWait | null;
+  /** The place and the demolish whose wait ran out; a late answer still gets its toast (#175). */
+  lapsed: Lapsed;
   /** The demolish hold and its wait on the open placed module's panel (C.6). */
   demolish: DemolishUi;
   /** Landing and sinking motions of placed modules, newest last (plan 012 D.1). */
@@ -224,6 +232,7 @@ export const useStore = create<Store>((set, get) => ({
   flight: initialFlight,
   selectedPlaced: null,
   placeWait: null,
+  lapsed: noLapsed,
   demolish: idleDemolish,
   buildFx: [],
   buildNews: null,
@@ -247,7 +256,7 @@ export const useStore = create<Store>((set, get) => ({
     const prev = get();
     const sync = applyServerMessage(prev.sync, msg, dateNow);
     let { repair, feedback, pickup, partPing, partsNotice, chipFx, placeWait, demolish, selectedPlaced } = prev;
-    let { buildFx, buildNews } = prev;
+    let { buildFx, buildNews, lapsed } = prev;
     let repairedByMe = false;
     const outbox: ClientMessage[] = [];
     const feed = (event: HoldEvent) => {
@@ -312,6 +321,11 @@ export const useStore = create<Store>((set, get) => ({
     const place = reducePlace(placeWait, { type: 'message', msg });
     if (place.outcome && placeWait) feedback = announcePlace(feedback, place.outcome, placeWait.kind, now);
     placeWait = place.wait;
+    const late = lateAnswer(lapsed, msg);
+    lapsed = late.lapsed;
+    if (late.built && late.builtCell)
+      feedback = announcePlace(feedback, { type: 'built' }, late.built, now, { cell: late.builtCell });
+    if (late.demolished) feedback = reduceFeedback(feedback, { type: 'note', text: LATE_DEMOLISH_TEXT, now });
     const tearId = demolish.kind === 'idle' ? null : demolish.id;
     const tear = reduceDemolish(demolish, { type: 'message', msg });
     demolish = tear.ui;
@@ -384,6 +398,7 @@ export const useStore = create<Store>((set, get) => ({
       partsNotice,
       chipFx,
       placeWait,
+      lapsed,
       demolish,
       selectedPlaced,
       buildFx,
@@ -501,6 +516,9 @@ export const useStore = create<Store>((set, get) => ({
     const r = reduceDemolish(prev.demolish, event);
     const patch: Partial<Store> = {};
     if (r.ui !== prev.demolish) patch.demolish = r.ui;
+    if (r.outcome === 'retry' && prev.demolish.kind === 'pending') {
+      patch.lapsed = lapseDemolish(prev.lapsed, prev.demolish.id);
+    }
     if (r.outcome) {
       const now = performance.now();
       const tearId = prev.demolish.kind === 'idle' ? '' : prev.demolish.id;
@@ -508,7 +526,7 @@ export const useStore = create<Store>((set, get) => ({
       if (out.feedback !== prev.feedback) patch.feedback = out.feedback;
       if (out.selectedPlaced !== prev.selectedPlaced) patch.selectedPlaced = out.selectedPlaced;
     }
-    if (patch.demolish || patch.feedback || 'selectedPlaced' in patch) set(patch);
+    if (Object.keys(patch).length > 0) set(patch);
     if (r.send) sendToServer(r.send);
     if (r.ui !== prev.demolish && r.ui.kind === 'pending')
       armBuildTimer('now' in event ? event.now : performance.now());
@@ -611,11 +629,20 @@ function cancelDemolishHold(): void {
 }
 
 /** Says what a place answer means: a toast line, and the ghost goes once it was answered (a retry keeps it). */
-function announcePlace(feedback: FeedbackState, outcome: PlaceOutcome, kind: BuildKind, now: number): FeedbackState {
+function announcePlace(
+  feedback: FeedbackState,
+  outcome: PlaceOutcome,
+  kind: BuildKind,
+  now: number,
+  /** A late answer for a lapsed request: only that request's own ghost goes, not a newer one (#190). */
+  late?: { cell: Cell },
+): FeedbackState {
   const build = useBuild.getState();
-  if (build.state.open && (outcome.type === 'built' || outcome.type === 'rejected'))
+  const g = build.state.ghost;
+  const mine = !late || (g !== null && g.kind === kind && g.cell.cx === late.cell.cx && g.cell.cz === late.cell.cz);
+  if (build.state.open && mine && (outcome.type === 'built' || outcome.type === 'rejected'))
     build.dispatch({ type: 'discard' });
-  const text = placeOutcomeText(outcome, kind, build.state.open);
+  const text = placeOutcomeText(outcome, kind, build.state.open && !late);
   return text ? reduceFeedback(feedback, { type: 'note', text, now }) : feedback;
 }
 
@@ -649,6 +676,9 @@ function feedBuild(event: WaitEvent, now: number): void {
   const patch: Partial<Store> = {};
   if (r.wait !== s.placeWait) patch.placeWait = r.wait;
   if (r.outcome && s.placeWait) patch.feedback = announcePlace(s.feedback, r.outcome, s.placeWait.kind, now);
+  if (r.outcome?.type === 'retry' && event.type === 'tick' && s.placeWait) {
+    patch.lapsed = lapsePlace(s.lapsed, s.placeWait);
+  }
   if (event.type === 'incompatible' || event.type === 'link') {
     const d = reduceDemolish(s.demolish, event);
     if (d.ui !== s.demolish) patch.demolish = d.ui;

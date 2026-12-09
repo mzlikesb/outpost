@@ -384,3 +384,109 @@ describe('createQualityLoop, one-off hitches and sustained slowness on desktop (
     expect(r).toEqual({ stage: 0, locks: [] });
   });
 });
+
+describe('createQualityLoop, T re-judged when the display changes (#146)', () => {
+  function rSetup(tier: 'desktop' | 'mobile' = 'desktop') {
+    if (tier === 'mobile') {
+      vi.stubGlobal('window', {
+        innerWidth: 390,
+        innerHeight: 844,
+        devicePixelRatio: 2,
+        matchMedia: (q: string) => ({ matches: q.includes('pointer: coarse') }),
+      });
+      resetQualityStoreForTest();
+    }
+    const meter = new FpsMeter();
+    const tally = new RefreshTally();
+    const env = { t: 0, key: 'a' };
+    let state: QualityState | null = null;
+    const decisions: string[] = [];
+    const loop = createQualityLoop({
+      meter,
+      tally,
+      displayKey: () => env.key,
+      startedAt: () => 0,
+      isHidden: () => false,
+      now: () => env.t,
+      observe: {
+        onState: (s) => {
+          state = s;
+        },
+        onDecision: (d) => decisions.push(d.text),
+      },
+    });
+    const runTo = (until: number, ms: number) => {
+      while (env.t < until) {
+        for (let i = 0; i < SAMPLE_MS / ms; i++) {
+          meter.push(ms / 1000);
+          tally.push(ms / 1000);
+        }
+        env.t += SAMPLE_MS;
+        loop.tick();
+      }
+    };
+    return { env, runTo, state: () => state, decisions };
+  }
+  const frameMs = (s: QualityState | null) => s?.frameMs;
+
+  it('120 Hz window moved to a 60 Hz monitor: T follows down and the 60 fps is no longer slow', () => {
+    const { env, runTo, state } = rSetup();
+    runTo(WARMUP_MS, 1000 / 120);
+    expect(frameMs(state())).toBeCloseTo(1000 / 120, 6);
+    const postBefore = useQuality.getState().post;
+    env.key = 'b';
+    runTo(env.t + WARMUP_MS + SAMPLE_MS * 2, 1000 / 60);
+    expect(frameMs(state())).toBe(BASE_FRAME_MS);
+    runTo(env.t + 30000, 1000 / 60);
+    expect(useQuality.getState().stage).toBe(0);
+    expect(useQuality.getState().post).toBe(postBefore);
+  });
+
+  it('no decision runs while the new display is being measured', () => {
+    const { env, runTo, state } = rSetup();
+    runTo(WARMUP_MS, 1000 / 120);
+    env.key = 'b';
+    runTo(env.t + WARMUP_MS - SAMPLE_MS * 2, 1000 / 60);
+    expect(frameMs(state())).toBeCloseTo(1000 / 120, 6);
+    expect(useQuality.getState().stage).toBe(0);
+  });
+
+  it('60 Hz window moved to a 120 Hz monitor: T goes up', () => {
+    const { env, runTo, state } = rSetup();
+    runTo(WARMUP_MS, 1000 / 60);
+    env.key = 'b';
+    runTo(env.t + WARMUP_MS + SAMPLE_MS * 2, 1000 / 120);
+    expect(frameMs(state())).toBeCloseTo(1000 / 120, 6);
+  });
+
+  it('an 85 Hz monitor is judged 85, not 90', () => {
+    const { env, runTo, state } = rSetup();
+    runTo(WARMUP_MS, 1000 / 60);
+    env.key = 'b';
+    runTo(env.t + WARMUP_MS + SAMPLE_MS * 2, 1000 / 85);
+    expect(frameMs(state())).toBeCloseTo(1000 / 85, 6);
+  });
+
+  it('GPU saturation after a display change (33 ms frames only) does not lower T', () => {
+    const { env, runTo, state } = rSetup();
+    runTo(WARMUP_MS, 1000 / 120);
+    env.key = 'b';
+    runTo(env.t + WARMUP_MS * 3, 33);
+    expect(frameMs(state())).toBeCloseTo(1000 / 120, 6);
+  });
+
+  it('no display change: faster frames later still change nothing', () => {
+    const { runTo, state } = rSetup();
+    runTo(WARMUP_MS, 1000 / 60);
+    runTo(WARMUP_MS + 20000, 1000 / 144);
+    expect(frameMs(state())).toBe(BASE_FRAME_MS);
+  });
+
+  it('mobile keeps T = 60 whatever the display does', () => {
+    const { env, runTo, state } = rSetup('mobile');
+    runTo(WARMUP_MS, 1000 / 120);
+    env.key = 'b';
+    runTo(env.t + WARMUP_MS * 2, 1000 / 120);
+    expect(frameMs(state())).toBe(BASE_FRAME_MS);
+  });
+});

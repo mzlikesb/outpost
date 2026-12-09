@@ -6,9 +6,8 @@
  *
  * Protocol 3 (plan 009-2) adds the parts store; the message shapes are those of protocol 2 plus the
  * parts fields. Protocol 4 (plan 012-2) adds nothing to the shapes; the build and demolish messages
- * were already there, and a tab must speak 4 to draw what they place. A socket without `?protocol` (a build from before plan 006) is closed with
- * `UPDATE_REQUIRED_CODE`. The `Legacy*` shapes below are what such sockets were sent until then;
- * the deployed parser for them lives in `shared/testdata/v1.ts`.
+ * were already there, and a tab must speak 4 to draw what they place. A socket without `?protocol`
+ * (a build from before plan 006) is closed with `UPDATE_REQUIRED_CODE`.
  */
 
 import { isBuildKind, isPlacedId, isReqId, parsePlacedModule, sanitizePlaced } from './build';
@@ -288,30 +287,6 @@ export interface HistoryResponse {
   blackouts: BlackoutRecord[];
   serverNow: number;
 }
-
-// ---- server -> client (protocol 1, sockets without `?protocol`; unused from plan 009-2) ----
-
-/** Snapshot shape the pre-006 client parses. `fault` is the generator fault only. */
-export interface LegacySnapshotMessage {
-  type: 'snapshot';
-  version: number;
-  fault: Fault | null;
-  repairs: number;
-  presence: number;
-  instanceId: string;
-}
-
-/** Sent to protocol-1 sockets only when the generator fault was repaired. */
-export interface LegacyRepairedMessage {
-  type: 'repaired';
-  version: number;
-  faultId: string;
-  repairs: number;
-  mine: boolean;
-}
-
-/** Everything a protocol-1 socket may receive. No `fault`, `activity`, `parts` or `repairRejected` go to it. */
-export type LegacyServerMessage = LegacySnapshotMessage | LegacyRepairedMessage | PresenceMessage;
 
 // ---- client -> server ----
 

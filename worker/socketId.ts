@@ -1,27 +1,24 @@
 /**
  * What `BaseRoom` attaches to every socket (`ws.serializeAttachment`, survives hibernation):
- * identity for `repaired.mine` (plan 005 D.11), the protocol from the upgrade URL (plan 006 B.12)
- * and the socket's current hold (plan 006 A.10). Pure. Track `server` implements the TODO bodies.
+ * identity for `repaired.mine` (plan 005 D.11) and the socket's current hold (plan 006 A.10). Pure.
+ * Every attached socket speaks a versioned protocol: one without `?protocol` is closed at upgrade.
  */
 import type { Hold } from './holds';
 
 export interface SocketAttachment {
   id: string;
-  /** From `socketProtocol(url)` at upgrade time. */
-  protocol: 1 | 2;
   hold: Hold | null;
 }
 
-/** What `readAttachment` gives back; sockets opened before plan 005 carry nothing (`id` null, protocol 1). */
+/** What `readAttachment` gives back; a socket without a usable attachment has `id` null. */
 export interface SocketInfo {
   id: string | null;
-  protocol: 1 | 2;
   hold: Hold | null;
 }
 
 /** A fresh attachment with id `newId()` and no hold (`BaseRoom` passes `() => crypto.randomUUID()`). */
-export function newAttachment(newId: () => string, protocol: 1 | 2): SocketAttachment {
-  return { id: newId(), protocol, hold: null };
+export function newAttachment(newId: () => string): SocketAttachment {
+  return { id: newId(), hold: null };
 }
 
 function readHold(value: unknown): Hold | null {
@@ -33,17 +30,15 @@ function readHold(value: unknown): Hold | null {
 }
 
 /**
- * Reads a value from `ws.deserializeAttachment()` defensively: `id` as in `readSocketId`;
- * `protocol` 2 only when it is exactly 2, else 1; `hold` only when it is
- * `{ faultId: non-empty string, startedAt: finite number }`, else null.
+ * Reads a value from `ws.deserializeAttachment()` defensively: `id` as in `readSocketId`; `hold`
+ * only when it is `{ faultId: non-empty string, startedAt: finite number }`, else null.
  */
 export function readAttachment(attachment: unknown): SocketInfo {
   const id = readSocketId(attachment);
   if (typeof attachment !== 'object' || attachment === null || Array.isArray(attachment)) {
-    return { id, protocol: 1, hold: null };
+    return { id, hold: null };
   }
-  const { protocol, hold } = attachment as { protocol?: unknown; hold?: unknown };
-  return { id, protocol: protocol === 2 ? 2 : 1, hold: readHold(hold) };
+  return { id, hold: readHold((attachment as { hold?: unknown }).hold) };
 }
 
 /**

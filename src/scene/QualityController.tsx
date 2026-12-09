@@ -7,6 +7,14 @@ import { FpsMeter, RefreshTally, SAMPLE_MS, renderPixels } from './quality';
 import { createQualityLoop } from './qualityLoop';
 import { getTier, useQuality, watchDevicePixelRatio } from './qualityStore';
 
+/** The display the window is on: a change (monitor move, dpr) re-judges the refresh rate. */
+function displayKey(): string {
+  const sc = window.screen as Screen & { availLeft?: number; availTop?: number };
+  return [sc.width, sc.height, sc.availWidth, sc.availHeight, sc.availLeft, sc.availTop, window.devicePixelRatio].join(
+    ',',
+  );
+}
+
 /**
  * Measures the frame rate and moves the quality stage (plan 007 C.10-11). Frames go into a
  * preallocated ring buffer; every 0.5 s, outside the frame loop, the 2 s mean goes to `stepQuality`
@@ -31,6 +39,7 @@ export function QualityController() {
     const loop = createQualityLoop({
       meter,
       tally,
+      displayKey,
       pixels: () => {
         const { width, height } = get().size;
         return renderPixels(width, height, window.devicePixelRatio, getTier());
