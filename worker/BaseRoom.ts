@@ -19,7 +19,6 @@ import {
 } from '../shared/protocol';
 import { broadcastEach } from './broadcast';
 import { activityFor, earliestExpiry, helps, isExpired, releaseHold, startHold, type Hold } from './holds';
-import { legacyUpdate, toLegacyRepaired, toLegacySnapshot } from './legacy';
 import { admit, createRateLimiter } from './rateLimit';
 import { isMine, newAttachment, readAttachment, type SocketInfo } from './socketId';
 import {
@@ -64,37 +63,34 @@ export const PARTS_REQUIRED: boolean = true;
 export const BUILD_ENABLED: boolean = true;
 
 /**
- * The single shared base (plan 006). Rules live in `./state`, `./holds`, `./legacy`; this class does
+ * The single shared base (plan 006). Rules live in `./state`, `./holds`; this class does
  * the I/O. Track `server` of `docs/plans/006-tasks.md` writes the bodies; the order of operations
  * below is the contract the integration tests (`worker/test/base.test.ts`) check.
  *
  * - Storage is read on every event (no in-memory copy of `BaseState`), so tests can seed it.
  * - `fetch` `/ws` upgrade without `?protocol` (a build from before plan 006): closed at once with
  *   `UPDATE_REQUIRED_CODE`, never attached, counted or sent anything (plan 009 R2).
- * - `fetch` `/ws` upgrade: attachment `newAttachment(uuid, socketProtocol(url))`; load (migrating
- *   from `LEGACY_STATE_KEY` if `STATE_KEY` is missing); if this socket made connections 0 → 1, run
- *   `arrive` and save; then send this socket its snapshot (protocol 2: `toSnapshot`, protocol 1:
- *   `toLegacySnapshot`), broadcast `fault` for each `arrive` fault to the other protocol-2 sockets,
- *   `presence` to the others, and finish with the alarm rule.
+ * - `fetch` `/ws` upgrade: attachment `newAttachment(uuid)`; load (migrating from
+ *   `LEGACY_STATE_KEY` if `STATE_KEY` is missing); if this socket made connections 0 → 1, run
+ *   `arrive` and save; then send this socket its snapshot (`toSnapshot`) and the current holds
+ *   (`activity`, if any), `presence` to the others, and finish with the alarm rule.
  * - `fetch` `GET /api/base` / `GET /api/history`: pure reads. No migration write, no `arrive`, no
  *   alarm. A missing `STATE_KEY` is answered from the migrated or initial state without saving.
  * - `webSocketMessage`: parse → `admit` (rate limit; `release` always passes) →
- *   `repair`: `repair()`; on success save, `repaired` to protocol-2 sockets (`mine` per socket,
+ *   `repair`: `repair()`; on success save, `repaired` to every socket (`mine` per socket,
  *   `helped` on the other sockets whose hold on it had not expired, `helpers` = how many; #56),
- *   `legacyUpdate` to protocol-1 sockets, `releaseHold` of that fault on every socket and an
- *   `activity` to protocol-2 sockets if any hold was cleared.
+ *   `releaseHold` of that fault on every socket and an `activity` if any hold was cleared.
  *   With `PARTS_REQUIRED` and an empty store: `repairRejected` to this socket only, and its hold on
  *   that fault released (`activity` to the others), so nobody reads "someone is fixing it".
- *   `collect`: `collect()`; on success save and `parts` to protocol-2 sockets (`mine` per socket).
+ *   `collect`: `collect()`; on success save and `parts` to every socket (`mine` per socket).
  *   `place` / `demolish`: `place()` / `demolish()` with `buildEnabled`; on success save and `placed` /
- *   `demolished` to protocol-2 sockets (`mine` per socket); a rejection goes to this socket only as
+ *   `demolished` to every socket (`mine` per socket); a rejection goes to this socket only as
  *   `buildRejected`; a duplicate `place` (same `reqId`) sends nothing.
  *   `hold` / `release`: update this socket's attachment (`startHold` / `releaseHold`); if it changed,
- *   send each protocol-2 socket `activityFor(all holds, its own hold)`.
+ *   send each socket `activityFor(all holds, its own hold)`.
  *   Then the alarm rule.
  * - `alarm`: drop expired holds (`isExpired`, then `activity` if any changed); `decideOnAlarm` →
- *   `injectFault`, save, `fault` to protocol-2 sockets, `legacyUpdate` to protocol-1 sockets. Then
- *   the alarm rule.
+ *   `injectFault`, save, `fault` to every socket. Then the alarm rule.
  * - `webSocketClose` / `webSocketError`: `presence` to the others; if the closing socket held
  *   something, `activity` to the others; if connections are now 0, `leave` + save and
  *   `deleteAlarm()`; else the alarm rule.
@@ -130,15 +126,14 @@ export class BaseRoom extends DurableObject<Env> {
     }
 
     const { 0: client, 1: server } = new WebSocketPair();
-    const protocol = socketProtocol(new URL(request.url));
-    if (protocol === 1) {
+    if (socketProtocol(new URL(request.url)) === 1) {
       // Not hibernatable and never in `getWebSockets()`: the base does not see it at all.
       server.accept();
       server.close(UPDATE_REQUIRED_CODE, UPDATE_REQUIRED_REASON);
       return new Response(null, { status: 101, webSocket: client });
     }
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment(newAttachment(() => crypto.randomUUID(), protocol));
+    server.serializeAttachment(newAttachment(() => crypto.randomUUID()));
 
     const now = Date.now();
     let { state, stored } = await this.loadState();
@@ -150,14 +145,10 @@ export class BaseRoom extends DurableObject<Env> {
     if (!stored) await this.save(state);
 
     const info = peers.get(server)!;
-    server.send(
-      JSON.stringify(info.protocol === 2 ? toSnapshot(state, peers.size, now) : toLegacySnapshot(state, peers.size)),
-    );
-    if (info.protocol === 2) {
-      const holds = activityFor(this.holdsOf(peers), info.hold);
-      if (Object.keys(holds).length > 0)
-        server.send(JSON.stringify({ type: 'activity', holds } satisfies ActivityMessage));
-    }
+    server.send(JSON.stringify(toSnapshot(state, peers.size, now)));
+    const holds = activityFor(this.holdsOf(peers), info.hold);
+    if (Object.keys(holds).length > 0)
+      server.send(JSON.stringify({ type: 'activity', holds } satisfies ActivityMessage));
     const others = new Map([...peers].filter(([ws]) => ws !== server));
     this.sendAll(others, () => presence(peers.size));
     await this.applyAlarmRule(state, peers);
@@ -186,17 +177,17 @@ export class BaseRoom extends DurableObject<Env> {
       if (next) {
         state = next;
         await this.save(state);
-        this.sendAll(peers, (info) =>
-          info.protocol === 2
-            ? ({
-                type: 'parts',
-                version: state.version,
-                count: state.parts,
-                slot: msg.slot,
-                mine: isMine(me.id, info.id),
-                serverNow: now,
-              } satisfies PartsMessage)
-            : null,
+        this.sendAll(
+          peers,
+          (info) =>
+            ({
+              type: 'parts',
+              version: state.version,
+              count: state.parts,
+              slot: msg.slot,
+              mine: isMine(me.id, info.id),
+              serverNow: now,
+            }) satisfies PartsMessage,
         );
       }
     } else if (msg.type === 'place') {
@@ -204,19 +195,19 @@ export class BaseRoom extends DurableObject<Env> {
       if (result.kind === 'placed') {
         state = result.state;
         await this.save(state);
-        this.sendAll(peers, (info) =>
-          info.protocol === 2
-            ? ({
-                type: 'placed',
-                version: state.version,
-                module: result.module,
-                parts: state.parts,
-                mine: isMine(me.id, info.id),
-                serverNow: now,
-              } satisfies PlacedMessage)
-            : null,
+        this.sendAll(
+          peers,
+          (info) =>
+            ({
+              type: 'placed',
+              version: state.version,
+              module: result.module,
+              parts: state.parts,
+              mine: isMine(me.id, info.id),
+              serverNow: now,
+            }) satisfies PlacedMessage,
         );
-      } else if (result.kind === 'rejected' && me.protocol === 2) {
+      } else if (result.kind === 'rejected') {
         const rejected: BuildRejectedMessage = {
           type: 'buildRejected',
           reqId: msg.reqId,
@@ -230,20 +221,20 @@ export class BaseRoom extends DurableObject<Env> {
       if (result.kind === 'demolished') {
         state = result.state;
         await this.save(state);
-        this.sendAll(peers, (info) =>
-          info.protocol === 2
-            ? ({
-                type: 'demolished',
-                version: state.version,
-                id: msg.id,
-                parts: state.parts,
-                refunded: result.refunded,
-                mine: isMine(me.id, info.id),
-                serverNow: now,
-              } satisfies DemolishedMessage)
-            : null,
+        this.sendAll(
+          peers,
+          (info) =>
+            ({
+              type: 'demolished',
+              version: state.version,
+              id: msg.id,
+              parts: state.parts,
+              refunded: result.refunded,
+              mine: isMine(me.id, info.id),
+              serverNow: now,
+            }) satisfies DemolishedMessage,
         );
-      } else if (me.protocol === 2) {
+      } else {
         const rejected: BuildRejectedMessage = {
           type: 'buildRejected',
           reqId: null,
@@ -256,22 +247,21 @@ export class BaseRoom extends DurableObject<Env> {
       const result = repair(state, msg.faultId, now, this.rng, { partsRequired: PARTS_REQUIRED });
       if (result === 'noParts') {
         const rejected: RepairRejectedMessage = { type: 'repairRejected', faultId: msg.faultId, reason: 'noParts' };
-        if (me.protocol === 2) broadcastEach([ws], () => JSON.stringify(rejected));
+        broadcastEach([ws], () => JSON.stringify(rejected));
         const next = releaseHold(me.hold, msg.faultId);
         if (next !== me.hold) {
           this.setHold(ws, me, next);
           this.announceActivity(peers);
         }
       } else if (result) {
-        const before = state;
         state = result.state;
         await this.save(state);
-        const generatorRepaired = legacyUpdate(before, state, result.fault);
         // Read before the holds on this fault are released below.
         const helped = new Set([...peers.values()].filter((info) => info !== me && helps(info, msg.faultId, now)));
-        this.sendAll(peers, (info) => {
-          if (info.protocol === 2) {
-            return {
+        this.sendAll(
+          peers,
+          (info) =>
+            ({
               type: 'repaired',
               version: state.version,
               faultId: msg.faultId,
@@ -284,13 +274,8 @@ export class BaseRoom extends DurableObject<Env> {
               blackoutEnd: result.blackoutEnd,
               parts: state.parts,
               serverNow: now,
-            } satisfies RepairedMessage;
-          }
-          if (generatorRepaired === 'repaired') {
-            return toLegacyRepaired(state, msg.faultId, isMine(me.id, info.id));
-          }
-          return generatorRepaired === 'snapshot' ? toLegacySnapshot(state, peers.size) : null;
-        });
+            }) satisfies RepairedMessage,
+        );
         let cleared = false;
         for (const [socket, info] of peers) {
           const next = releaseHold(info.hold, msg.faultId);
@@ -348,21 +333,18 @@ export class BaseRoom extends DurableObject<Env> {
     if (decideOnAlarm(state, peers.size, now) === 'injectFault') {
       const result = injectFault(state, now, this.rng);
       if (result) {
-        const before = state;
         state = result.state;
         await this.save(state);
-        const update = legacyUpdate(before, state, null);
-        this.sendAll(peers, (info) => {
-          if (info.protocol === 2) {
-            return {
+        this.sendAll(
+          peers,
+          () =>
+            ({
               type: 'fault',
               version: state.version,
               fault: result.fault,
               blackoutStart: result.blackoutStart,
-            } satisfies FaultMessage;
-          }
-          return update === 'snapshot' ? toLegacySnapshot(state, peers.size) : null;
-        });
+            }) satisfies FaultMessage,
+        );
       }
     }
 
@@ -405,28 +387,24 @@ export class BaseRoom extends DurableObject<Env> {
   }
 
   /** Sends each socket the message `build` makes for it; null sends nothing. */
-  private sendAll(
-    peers: ReadonlyMap<WebSocket, SocketInfo>,
-    build: (info: SocketInfo) => ServerMessage | LegacyOut | null,
-  ): void {
+  private sendAll(peers: ReadonlyMap<WebSocket, SocketInfo>, build: (info: SocketInfo) => ServerMessage | null): void {
     const targets = [...peers.keys()].filter((ws) => build(peers.get(ws)!) !== null);
     broadcastEach(targets, (ws) => JSON.stringify(build(peers.get(ws)!)));
   }
 
-  /** Each protocol-2 socket gets `activity` without its own hold. */
+  /** Each socket gets `activity` without its own hold. */
   private announceActivity(peers: ReadonlyMap<WebSocket, SocketInfo>): void {
     const holds = this.holdsOf(peers);
-    this.sendAll(peers, (info) =>
-      info.protocol === 2
-        ? ({ type: 'activity', holds: activityFor(holds, info.hold) } satisfies ActivityMessage)
-        : null,
+    this.sendAll(
+      peers,
+      (info) => ({ type: 'activity', holds: activityFor(holds, info.hold) }) satisfies ActivityMessage,
     );
   }
 
   private setHold(ws: WebSocket, info: SocketInfo, hold: Hold | null): void {
     const current = ws.deserializeAttachment();
     const base = typeof current === 'object' && current !== null ? current : {};
-    ws.serializeAttachment({ ...base, id: info.id, protocol: info.protocol, hold });
+    ws.serializeAttachment({ ...base, id: info.id, hold });
     info.hold = hold;
   }
 
@@ -460,8 +438,6 @@ export class BaseRoom extends DurableObject<Env> {
     return { state: initialState(instanceId ?? crypto.randomUUID(), now, this.rng), stored: false };
   }
 }
-
-type LegacyOut = ReturnType<typeof toLegacySnapshot> | ReturnType<typeof toLegacyRepaired>;
 
 function presence(count: number): PresenceMessage {
   return { type: 'presence', count };

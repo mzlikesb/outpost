@@ -85,21 +85,17 @@ describe("activityFor (neon (b): the server leaves out the receiver's own hold)"
 describe('helps (#56)', () => {
   const now = 1000 + 500;
 
-  it('a protocol-2 socket holding that fault, not yet expired, helped', () => {
-    expect(helps({ protocol: 2, hold: h('f1') }, 'f1', now)).toBe(true);
-    expect(helps({ protocol: 2, hold: h('f1') }, 'f1', 1000 + HOLD_EXPIRY_MS - 1)).toBe(true);
+  it('a socket holding that fault, not yet expired, helped', () => {
+    expect(helps({ hold: h('f1') }, 'f1', now)).toBe(true);
+    expect(helps({ hold: h('f1') }, 'f1', 1000 + HOLD_EXPIRY_MS - 1)).toBe(true);
   });
 
   it('an expired hold did not help, even if the alarm has not dropped it yet', () => {
-    expect(helps({ protocol: 2, hold: h('f1') }, 'f1', 1000 + HOLD_EXPIRY_MS)).toBe(false);
+    expect(helps({ hold: h('f1') }, 'f1', 1000 + HOLD_EXPIRY_MS)).toBe(false);
   });
 
   it('no hold, or a hold on another fault, did not help', () => {
-    expect(helps({ protocol: 2, hold: null }, 'f1', now)).toBe(false);
-    expect(helps({ protocol: 2, hold: h('f2') }, 'f1', now)).toBe(false);
-  });
-
-  it('a protocol-1 socket never helps (old tabs keep their own path)', () => {
-    expect(helps({ protocol: 1, hold: h('f1') }, 'f1', now)).toBe(false);
+    expect(helps({ hold: null }, 'f1', now)).toBe(false);
+    expect(helps({ hold: h('f2') }, 'f1', now)).toBe(false);
   });
 });
