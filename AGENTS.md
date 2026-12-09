@@ -252,7 +252,7 @@ README·UI·커밋 메시지는 작품 자체로 설명한다.
 ### 배포·롤백
 
 - PR마다 Worker Preview(`pr-N`, DO 저장소도 PR마다 분리). base와 상관없이 만들고, PR이 닫히면 지운다
-- **staging**: `dev` push마다 고정 Preview `dev`(https://dev-outpost.mintzzzzz42.workers.dev)에 같은 방식(`wrangler preview --name dev`, DO 저장소 따로)으로 배포한다(`deploy.yml` `staging`). production Worker·DO는 건드리지 않는다. PR 정리 job은 `pr-N`만 지우므로 `dev`는 남는다. 여러 PR이 합쳐진 상태를 릴리스 전에 여기서 본다
+- **staging**: `dev` push마다 고정 Preview `dev`(https://dev-outpost.dongyopark.workers.dev)에 같은 방식(`wrangler preview --name dev`, DO 저장소 따로)으로 배포한다(`deploy.yml` `staging`). production Worker·DO는 건드리지 않는다. PR 정리 job은 `pr-N`만 지우므로 `dev`는 남는다. 여러 PR이 합쳐진 상태를 릴리스 전에 여기서 본다
 - Cloudflare 토큰은 wrangler를 실행하는 step에만 넘긴다(`npm ci` 같은 다른 step에는 노출하지 않는다). 토큰 권한은 "Edit Cloudflare Workers" 범위
 - production에는 승인자를 두지 않는다. 머지 자체가 사용자 Approve를 거치기 때문이다
 - main 머지(= 릴리스 머지) 시 production 자동 배포. `dev`·`release/*` push는 production에 배포하지 않는다

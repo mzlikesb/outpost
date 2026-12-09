@@ -111,7 +111,7 @@ has "pull reminder when harness changed" "git pull --ff-only" "$out"
 
 # Where to look.
 has "release PR Preview" "pr-<번호>" "$out"
-has "staging URL" "https://dev-outpost.mintzzzzz42.workers.dev" "$out"
+has "staging URL" "https://dev-outpost.dongyopark.workers.dev" "$out"
 
 # gh unavailable for a PR: still listed with an unknown grade.
 cat >"$tmp/bin/gh" <<'EOF'

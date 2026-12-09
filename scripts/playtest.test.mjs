@@ -95,7 +95,7 @@ const alive = (pid) => {
 };
 
 test('rejects a production URL before launching anything', { timeout: T }, async () => {
-  const r = await run(['https://outpost.mintzzzzz42.workers.dev', 'success']);
+  const r = await run(['https://outpost.dongyopark.workers.dev', 'success']);
   assert.equal(r.code, 2);
   assert.deepEqual(readdirSync(r.logs), [], 'no player launched');
   assert.deepEqual(readdirSync(r.runs), [], 'no run folder');
