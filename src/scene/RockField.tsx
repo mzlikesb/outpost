@@ -13,6 +13,7 @@ import {
 import { selectReady, useStore } from '../store';
 import { SceneErrorBoundary } from './ErrorBoundary';
 import { fillInstances } from './instances';
+import { ROCK_TINT } from './rockTint';
 import { useQuality } from './qualityStore';
 import { boxDistance, lodNear, ROCK_CELLS, ROCK_KINDS, type Rock, type RockCell, type RockKind } from './rockCells';
 
@@ -48,10 +49,16 @@ function useLooks(): Record<'near' | 'far', Record<RockKind, Look>> {
       const material = (m.material as MeshStandardMaterial).clone();
       material.metalness = 0.1;
       material.roughness = 1;
+      material.color.multiply(ROCK_TINT);
       return { geometry: m.geometry, material };
     };
     const small = meshes[2]!.material as MeshStandardMaterial;
-    const far = new MeshStandardMaterial({ color: small.color, flatShading: true, metalness: 0.1, roughness: 1 });
+    const far = new MeshStandardMaterial({
+      color: small.color.clone().multiply(ROCK_TINT),
+      flatShading: true,
+      metalness: 0.1,
+      roughness: 1,
+    });
     return {
       near: { 'rock-a': near(meshes[0]!), 'rocks-small': near(meshes[2]!) },
       far: {
