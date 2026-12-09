@@ -50,7 +50,11 @@ rev() { # rev <id> <login> <state> <commit> <time> <body>
   jq -n --argjson id "$1" --arg l "$2" --arg s "$3" --arg c "$4" --arg t "$5" --arg b "$6" \
     '{id:$id,user:{login:$l},state:$s,commit_id:$c,submitted_at:$t,body:$b}'
 }
-inline() { jq -n --argjson r "$1" --arg c "$2" '{pull_request_review_id:$r,commit_id:$c,user:{login:"chatgpt-codex-connector[bot]"},body:"P1 something"}'; }
+# Inline comment ids are <review-id>*100 so replies can point at them.
+inline() { jq -n --argjson r "$1" --arg c "$2" '{id:($r*100),pull_request_review_id:$r,commit_id:$c,original_commit_id:$c,user:{login:"chatgpt-codex-connector[bot]"},body:"P1 something"}'; }
+# reply <root-comment-id> [login]: a reply in that thread (agent account by default).
+reply() { jq -n --argjson to "$1" --arg l "${2:-chillingdaisy-worker1}" \
+  '{id:($to+1),in_reply_to_id:$to,pull_request_review_id:9999,commit_id:"x",user:{login:$l},body:"반영함"}'; }
 dcheck() { # dcheck <name> <want-state> <base> <comments> <reviews> <review-comments>
   echo "$4" >"$tmp/c.json"; echo "$5" >"$tmp/r.json"; echo "$6" >"$tmp/rc.json"
   local got
@@ -64,10 +68,14 @@ APPROVE=$(rev 21 mzlikesb APPROVED "$HEAD" "$T3" "")
 
 dcheck "dev: clean receipt (no findings) -> success" success dev "[$CLEAN_C]" '[]' '[]'
 dcheck "dev: latest review has inline findings -> pending" pending dev '[]' "[$FIND_R]" "[$(inline 11 "$HEAD")]"
-dcheck "dev: findings earlier, latest clean -> success" success dev "[$CLEAN_C]" "[$FIND_R]" "[$(inline 11 "$HEAD")]"
+# #182·#188 (#194): findings on head, then a clean receipt for the same head. The thread was
+# never answered, so the later clean receipt alone does not pass.
+dcheck "dev #194: head findings unanswered, later clean receipt -> pending" pending dev "[$CLEAN_C]" "[$FIND_R]" "[$(inline 11 "$HEAD")]"
+dcheck "dev #194: head findings answered by agent, later clean receipt -> success" success dev "[$CLEAN_C]" "[$FIND_R]" "[$(inline 11 "$HEAD"),$(reply 1100)]"
 dcheck "dev: clean earlier, findings latest -> pending" pending dev "[$(cmt "$BOT" "$(CLEAN_RECEIPT "${HEAD:0:10}")" "$T1")]" "[$(rev 12 "$BOT" COMMENTED "$HEAD" "$T2" "$(FIND_RECEIPT "${HEAD:0:10}")")]" "[$(inline 12 "$HEAD")]"
 dcheck "dev: no inline but summary lists findings -> pending" pending dev '[]' "[$FIND_R]" '[]'
-dcheck "dev: findings on old head, clean on new head -> success" success dev "[$CLEAN_C]" "[$(rev 13 "$BOT" COMMENTED "$OLD" "$T1" "$(FIND_RECEIPT "${OLD:0:10}")")]" "[$(inline 13 "$OLD")]"
+dcheck "dev #194: findings on old head unanswered, clean on new head -> pending" pending dev "[$CLEAN_C]" "[$(rev 13 "$BOT" COMMENTED "$OLD" "$T1" "$(FIND_RECEIPT "${OLD:0:10}")")]" "[$(inline 13 "$OLD")]"
+dcheck "dev: findings on old head answered, clean on new head -> success" success dev "[$CLEAN_C]" "[$(rev 13 "$BOT" COMMENTED "$OLD" "$T1" "$(FIND_RECEIPT "${OLD:0:10}")")]" "[$(inline 13 "$OLD"),$(reply 1300)]"
 dcheck "dev: clean receipt only for old head -> pending" pending dev "[$(cmt "$BOT" "$(CLEAN_RECEIPT "${OLD:0:10}")" "$T2")]" '[]' '[]'
 dcheck "dev: no Codex review -> pending" pending dev '[]' '[]' '[]'
 dcheck "dev: findings + user Approve on head -> success" success dev '[]' "[$FIND_R,$APPROVE]" "[$(inline 11 "$HEAD")]"
@@ -140,27 +148,58 @@ dcheck "dev: findings, Approve after, then changes requested -> pending" pending
 # clean receipt for head, only Codex inline comments made on (or carried to) head can hold it.
 # inline_at <review-id> <commit_id> <original_commit_id> [login]
 inline_at() { jq -n --argjson r "$1" --arg c "$2" --arg o "$3" --arg l "${4:-chatgpt-codex-connector[bot]}" \
-  '{pull_request_review_id:$r,commit_id:$c,original_commit_id:$o,user:{login:$l},body:"P1 something"}'; }
+  '{id:($r*100),pull_request_review_id:$r,commit_id:$c,original_commit_id:$o,user:{login:$l},body:"P1 something"}'; }
 STATE_UNRESOLVED=$(user "$BOT" "$(state "$HEAD" completed | sed 's/"has_any_findings":false/"has_any_findings":true,"has_unresolved_findings":true/')")
 OLD_FIND_R=$(rev 41 "$BOT" COMMENTED "$OLD" "$T1" "$(FIND_RECEIPT "${OLD:0:10}")")
 OLD_INLINE=$(inline_at 41 "$OLD" "$OLD")
+# #139 as it stands after #194: the old thread was fixed and answered.
+OLD_DONE="$OLD_INLINE,$(reply 4100)"
 CLEAN_HEAD_R=$(rev 42 "$BOT" COMMENTED "$HEAD" "$T2" "$(CLEAN_RECEIPT "${HEAD:0:10}")")
-dcheck "dev #139: old unresolved + summary findings + clean head receipt (comment) -> success" success dev \
+dcheck "dev #139: old answered + summary findings + clean head receipt (comment) -> success" success dev \
+  "[$STATE_UNRESOLVED,$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_DONE]"
+dcheck "dev #139: old answered + summary findings + clean head receipt (review) -> success" success dev \
+  "[$STATE_UNRESOLVED]" "[$OLD_FIND_R,$CLEAN_HEAD_R]" "[$OLD_DONE]"
+dcheck "dev #194: old unanswered + clean head receipt (comment) -> pending" pending dev \
   "[$STATE_UNRESOLVED,$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_INLINE]"
-dcheck "dev #139: old unresolved + summary findings + clean head receipt (review) -> success" success dev \
+dcheck "dev #194: old unanswered + clean head receipt (review) -> pending" pending dev \
   "[$STATE_UNRESOLVED]" "[$OLD_FIND_R,$CLEAN_HEAD_R]" "[$OLD_INLINE]"
 dcheck "dev #139: clean head receipt + Codex inline made on head (other review) -> pending" pending dev \
   "[$STATE_UNRESOLVED,$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_INLINE,$(inline_at 43 "$HEAD" "$HEAD")]"
 dcheck "dev #139: clean head receipt + old Codex inline carried to head -> pending" pending dev \
   "[$STATE_UNRESOLVED,$CLEAN_C]" "[$OLD_FIND_R]" "[$(inline_at 41 "$HEAD" "$OLD")]"
 dcheck "dev #139: clean head receipt + head inline by someone else -> success" success dev \
-  "[$STATE_UNRESOLVED,$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_INLINE,$(inline_at 44 "$HEAD" "$HEAD" mzlikesb)]"
+  "[$STATE_UNRESOLVED,$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_DONE,$(inline_at 44 "$HEAD" "$HEAD" mzlikesb)]"
 dcheck "dev #139: no receipt, summary only with findings -> pending (unchanged)" pending dev \
   "[$STATE_UNRESOLVED]" "[$OLD_FIND_R]" "[$OLD_INLINE]"
-dcheck "dev #139: no receipt, summary only without findings -> success (unchanged)" success dev \
+dcheck "dev #139: no receipt, summary only without findings, old answered -> success" success dev \
+  "[$(user "$BOT" "$(state "$HEAD" completed)")]" "[$OLD_FIND_R]" "[$OLD_DONE]"
+dcheck "dev #194: no receipt, summary without findings, old unanswered -> pending" pending dev \
   "[$(user "$BOT" "$(state "$HEAD" completed)")]" "[$OLD_FIND_R]" "[$OLD_INLINE]"
 dcheck "dev #139: findings receipt on head + summary findings -> pending (unchanged)" pending dev \
   "[$STATE_UNRESOLVED]" "[$FIND_R]" "[$(inline 11 "$HEAD")]"
+
+# #194: what counts as answered. Only a reply from the agent account, in that thread.
+dcheck "dev #194: reply by someone else -> pending" pending dev "[$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_INLINE,$(reply 4100 someone-else)]"
+dcheck "dev #194: reply by Codex itself -> pending" pending dev "[$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_INLINE,$(reply 4100 "$BOT")]"
+dcheck "dev #194: agent reply in another thread -> pending" pending dev "[$CLEAN_C]" "[$OLD_FIND_R]" "[$OLD_INLINE,$(reply 7700)]"
+dcheck "dev #194: one of two threads answered -> pending" pending dev "[$CLEAN_C]" "[$OLD_FIND_R,$(rev 45 "$BOT" COMMENTED "$OLD" "$T1" "$(FIND_RECEIPT "${OLD:0:10}")")]" \
+  "[$OLD_DONE,$(inline_at 45 "$OLD" "$OLD")]"
+dcheck "dev #194: both threads answered -> success" success dev "[$CLEAN_C]" "[$OLD_FIND_R,$(rev 45 "$BOT" COMMENTED "$OLD" "$T1" "$(FIND_RECEIPT "${OLD:0:10}")")]" \
+  "[$OLD_DONE,$(inline_at 45 "$OLD" "$OLD"),$(reply 4500)]"
+dcheck "dev #194: Codex reply inside an answered thread is not a new finding -> success" success dev "[$CLEAN_C]" "[$OLD_FIND_R]" \
+  "[$OLD_DONE,$(jq -n '{id:4199,in_reply_to_id:4100,pull_request_review_id:4199,commit_id:"x",user:{login:"chatgpt-codex-connector[bot]"},body:"ok"}')]"
+dcheck "dev #194: old unanswered + clean receipt + user Approve after -> success" success dev "[$CLEAN_C]" "[$OLD_FIND_R,$APPROVE]" "[$OLD_INLINE]"
+dcheck "dev #194: head unanswered + clean receipt + user Approve after -> success" success dev "[$CLEAN_C]" "[$FIND_R,$APPROVE]" "[$(inline 11 "$HEAD")]"
+dcheck "main #194: unanswered threads do not change the main verdict" success main "[$CLEAN_C]" "[$FIND_R]" "[$(inline 11 "$HEAD")]"
+# The pending reason names the unanswered count and the way out.
+echo "[$CLEAN_C]" >"$tmp/c.json"; echo "[$OLD_FIND_R,$FIND_R]" >"$tmp/r.json"
+echo "[$OLD_INLINE,$(inline 11 "$HEAD")]" >"$tmp/rc.json"
+d=$(bash codex-gate.sh "$HEAD" "$tmp/c.json" "$tmp/r.json" dev "$tmp/rc.json" | jq -r .description)
+case "$d" in *"미해결"*"2건"*"Approve"*) echo "ok   unanswered description: $d" ;; *) echo "FAIL unanswered description: $d"; fail=1 ;; esac
+# An unreadable inline list (an API error object instead of an array) fails closed.
+echo '{"message":"Resource not accessible by integration"}' >"$tmp/rc.json"
+d=$(bash codex-gate.sh "$HEAD" "$tmp/c.json" "$tmp/r.json" dev "$tmp/rc.json" | jq -r '[.state, .description] | @tsv')
+case "$d" in pending$'\t'*"읽지 못함"*) echo "ok   dev: inline list not an array -> pending (fail closed)" ;; *) echo "FAIL dev: inline list not an array ($d)"; fail=1 ;; esac
 
 # Status context per base (statuses are per SHA): the same head in a dev PR and a main PR.
 ctx() { # ctx <base or ""> -> "context state" for the findings-only head
