@@ -885,6 +885,47 @@ describe('building over the wire (012-3b C.5, C.6)', () => {
       expect(st().lapsed.place).toBeNull();
     });
 
+    describe('a newer ghost survives the old request answering late (#190)', () => {
+      const drop = (kind: 'comms' | 'oxygen', at: { cx: number; cz: number }) => {
+        const b = useBuild.getState();
+        b.dispatch({ type: 'dragStart', kind });
+        b.dispatch({ type: 'aim', cell: at });
+        b.dispatch({ type: 'release', outcome: 'drop' });
+      };
+      const lapse = () => {
+        st().receive(snapshot({ faults: [] }), 0, T);
+        useBuild.getState().dispatch({ type: 'toggle' });
+        drop('comms', cell);
+        st().sendPlace('comms', cell, 0);
+        const reqId = st().placeWait!.reqId;
+        st().tickBuild(BUILD_WAIT_MS);
+        return reqId;
+      };
+
+      it('a different ghost stays; the toast still shows', () => {
+        const reqId = lapse();
+        drop('oxygen', { cx: 1, cz: 4 });
+        st().receive(placedMine(reqId), BUILD_WAIT_MS + 5, T);
+        expect(text()).toBe('통신탑을 지었어요');
+        expect(useBuild.getState().state.ghost).toEqual({ kind: 'oxygen', cell: { cx: 1, cz: 4 } });
+      });
+
+      it('the same kind on another cell stays', () => {
+        const reqId = lapse();
+        useBuild.getState().dispatch({ type: 'regrab' });
+        useBuild.getState().dispatch({ type: 'aim', cell: { cx: 1, cz: 4 } });
+        useBuild.getState().dispatch({ type: 'release', outcome: 'drop' });
+        st().receive(placedMine(reqId), BUILD_WAIT_MS + 5, T);
+        expect(useBuild.getState().state.ghost).toEqual({ kind: 'comms', cell: { cx: 1, cz: 4 } });
+      });
+
+      it('the same ghost (kind and cell) goes', () => {
+        const reqId = lapse();
+        st().receive(placedMine(reqId), BUILD_WAIT_MS + 5, T);
+        expect(useBuild.getState().state.ghost).toBeNull();
+      });
+    });
+
     it('a different reqId after the lapse says nothing', () => {
       st().receive(snapshot({ faults: [] }), 0, T);
       st().sendPlace('comms', cell, 0);
