@@ -121,7 +121,7 @@ export function placeOutcomeText(outcome: PlaceOutcome, kind: BuildKind, buildOp
  * done them: an answer with the same id that comes late is told as if it had come in time.
  */
 export interface Lapsed {
-  place: { reqId: string; kind: BuildKind } | null;
+  place: { reqId: string; kind: BuildKind; cell: Cell } | null;
   demolishId: string | null;
 }
 
@@ -129,7 +129,7 @@ export const noLapsed: Lapsed = { place: null, demolishId: null };
 
 /** A newer lapse replaces the older one (only one is kept). */
 export function lapsePlace(lapsed: Lapsed, place: PlaceWait): Lapsed {
-  return { ...lapsed, place: { reqId: place.reqId, kind: place.kind } };
+  return { ...lapsed, place: { reqId: place.reqId, kind: place.kind, cell: place.cell } };
 }
 
 export function lapseDemolish(lapsed: Lapsed, id: string): Lapsed {
@@ -140,19 +140,26 @@ export interface LateAnswer {
   lapsed: Lapsed;
   /** A late `placed(mine)` for the lapsed request: the kind that was built. */
   built: BuildKind | null;
+  /** The cell of that lapsed request (the ghost it came from). */
+  builtCell: Cell | null;
   /** A late `demolished(mine)` for the lapsed id. */
   demolished: boolean;
 }
 
 /** Matches a message against what lapsed. A snapshot is the truth and forgets it; a match is used once. */
 export function lateAnswer(lapsed: Lapsed, msg: ServerMessage): LateAnswer {
-  const none = { lapsed, built: null, demolished: false };
+  const none = { lapsed, built: null, builtCell: null, demolished: false };
   if (msg.type === 'snapshot') return lapsed === noLapsed ? none : { ...none, lapsed: noLapsed };
   if (msg.type === 'placed' && msg.mine && lapsed.place && msg.module.reqId === lapsed.place.reqId) {
-    return { lapsed: { ...lapsed, place: null }, built: lapsed.place.kind, demolished: false };
+    return {
+      lapsed: { ...lapsed, place: null },
+      built: lapsed.place.kind,
+      builtCell: lapsed.place.cell,
+      demolished: false,
+    };
   }
   if (msg.type === 'demolished' && msg.mine && lapsed.demolishId !== null && msg.id === lapsed.demolishId) {
-    return { lapsed: { ...lapsed, demolishId: null }, built: null, demolished: true };
+    return { lapsed: { ...lapsed, demolishId: null }, built: null, builtCell: null, demolished: true };
   }
   return none;
 }

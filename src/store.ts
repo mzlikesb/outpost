@@ -323,7 +323,8 @@ export const useStore = create<Store>((set, get) => ({
     placeWait = place.wait;
     const late = lateAnswer(lapsed, msg);
     lapsed = late.lapsed;
-    if (late.built) feedback = announcePlace(feedback, { type: 'built' }, late.built, now, true);
+    if (late.built && late.builtCell)
+      feedback = announcePlace(feedback, { type: 'built' }, late.built, now, { cell: late.builtCell });
     if (late.demolished) feedback = reduceFeedback(feedback, { type: 'note', text: LATE_DEMOLISH_TEXT, now });
     const tearId = demolish.kind === 'idle' ? null : demolish.id;
     const tear = reduceDemolish(demolish, { type: 'message', msg });
@@ -633,10 +634,13 @@ function announcePlace(
   outcome: PlaceOutcome,
   kind: BuildKind,
   now: number,
-  late = false,
+  /** A late answer for a lapsed request: only that request's own ghost goes, not a newer one (#190). */
+  late?: { cell: Cell },
 ): FeedbackState {
   const build = useBuild.getState();
-  if (build.state.open && (outcome.type === 'built' || outcome.type === 'rejected'))
+  const g = build.state.ghost;
+  const mine = !late || (g !== null && g.kind === kind && g.cell.cx === late.cell.cx && g.cell.cz === late.cell.cz);
+  if (build.state.open && mine && (outcome.type === 'built' || outcome.type === 'rejected'))
     build.dispatch({ type: 'discard' });
   const text = placeOutcomeText(outcome, kind, build.state.open && !late);
   return text ? reduceFeedback(feedback, { type: 'note', text, now }) : feedback;
