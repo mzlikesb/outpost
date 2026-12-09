@@ -2,29 +2,30 @@ import { describe, expect, it } from 'vitest';
 import { isMine, newAttachment, readAttachment, readSocketId } from './socketId';
 
 describe('newAttachment', () => {
-  it('carries the generated id, the protocol and no hold', () => {
-    expect(newAttachment(() => 'abc', 2)).toEqual({ id: 'abc', protocol: 2, hold: null });
-    expect(newAttachment(() => 'abc', 1)).toEqual({ id: 'abc', protocol: 1, hold: null });
+  it('carries the generated id and no hold', () => {
+    expect(newAttachment(() => 'abc')).toEqual({ id: 'abc', hold: null });
   });
 });
 
 describe('readAttachment', () => {
   it('reads back what newAttachment made, with a hold', () => {
-    const att = { ...newAttachment(() => 'abc', 2), hold: { faultId: 'f1', startedAt: 5 } };
+    const att = { ...newAttachment(() => 'abc'), hold: { faultId: 'f1', startedAt: 5 } };
     expect(readAttachment(att)).toEqual(att);
   });
 
-  it('treats sockets from before the deploy as protocol 1 without a hold', () => {
-    expect(readAttachment(null)).toEqual({ id: null, protocol: 1, hold: null });
-    expect(readAttachment({ id: 'abc' })).toEqual({ id: 'abc', protocol: 1, hold: null });
+  it('gives a socket without an attachment no id and no hold', () => {
+    expect(readAttachment(null)).toEqual({ id: null, hold: null });
+    expect(readAttachment({ id: 'abc' })).toEqual({ id: 'abc', hold: null });
   });
 
-  it('drops a malformed protocol or hold', () => {
-    expect(readAttachment({ id: 'a', protocol: '2', hold: null }).protocol).toBe(1);
-    expect(readAttachment({ id: 'a', protocol: 3, hold: null }).protocol).toBe(1);
-    expect(readAttachment({ id: 'a', protocol: 2, hold: { faultId: '', startedAt: 1 } }).hold).toBeNull();
-    expect(readAttachment({ id: 'a', protocol: 2, hold: { faultId: 'f', startedAt: 'x' } }).hold).toBeNull();
-    expect(readAttachment({ id: 'a', protocol: 2, hold: 'f' }).hold).toBeNull();
+  it('ignores a leftover protocol field', () => {
+    expect(readAttachment({ id: 'a', protocol: 2, hold: null })).toEqual({ id: 'a', hold: null });
+  });
+
+  it('drops a malformed hold', () => {
+    expect(readAttachment({ id: 'a', hold: { faultId: '', startedAt: 1 } }).hold).toBeNull();
+    expect(readAttachment({ id: 'a', hold: { faultId: 'f', startedAt: 'x' } }).hold).toBeNull();
+    expect(readAttachment({ id: 'a', hold: 'f' }).hold).toBeNull();
   });
 });
 

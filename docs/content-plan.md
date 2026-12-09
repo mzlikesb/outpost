@@ -70,7 +70,7 @@ src/            클라이언트 로직(store·sync·hold·feedback·combo·parts
   net/          통신(socket·api)
   ui/           HTML 패널(HUD·패널·기록·토스트·부품 비행 연출)
 worker/         Worker + DO: BaseRoom.ts(상태 소유·alarm·멱등 수리·부품), state·holds·broadcast·rateLimit·socketId 순수 로직,
-                legacy.ts(프로토콜 1 소켓용 변환), index.ts(/api/base, /api/history, /ws → DO)
+                index.ts(/api/base, /api/history, /ws → DO)
 shared/         protocol.ts(메시지 타입, 클라·워커 공용 원본), sensors.ts(센서 계산), parts.ts(부품 슬롯·상한)
 wrangler.jsonc  assets(dist, SPA fallback) + DO 바인딩 + SQLite migration
 public/models/*.glb (Draco), public/draco/, scripts/compress.sh
