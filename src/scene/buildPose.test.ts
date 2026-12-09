@@ -28,6 +28,11 @@ const VIEWPORTS = [
   { name: '390x844', width: 390, height: 844, safe: 0 },
   { name: '390x664 + safe 34', width: 390, height: 664, safe: 34 },
   { name: '1280x800', width: 1280, height: 800, safe: 0 },
+  // Tall, narrow phones: the fit is limited by width, so the camera is far (over 80) yet valid (#194).
+  { name: '320x740', width: 320, height: 740, safe: 0 },
+  { name: '360x800', width: 360, height: 800, safe: 0 },
+  { name: '390x900', width: 390, height: 900, safe: 0 },
+  { name: '320x900', width: 320, height: 900, safe: 0 },
 ] as const;
 
 /** Every 7.5 degrees, and the overview's own azimuth. */
@@ -97,7 +102,8 @@ describe.each(VIEWPORTS)('build view framing on $name (R3)', ({ width, height, s
   it('uses the room: the ring is not drawn tiny (cells at least 20 px apart)', () => {
     const a = buildScreen(pose, HOME_AZIMUTH, ins, { x: 0, y: 0, z: -12 });
     const b = buildScreen(pose, HOME_AZIMUTH, ins, { x: 3, y: 0, z: -12 });
-    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(20);
+    // A 320 px wide phone is width-limited: the cells cannot be 20 px apart there, 18 is its share.
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(Math.min(20, width / 17));
   });
 });
 
@@ -168,6 +174,7 @@ describe('build view on the three reference viewports is unchanged by the low-sc
       [390, 844, 0],
       [390, 664, 34],
       [1280, 800, 0],
+      [320, 740, 0],
     ] as const) {
       expect(buildPose(overviewFov(w / h), w, h, s).polar).toBe(BUILD_POLAR);
     }
