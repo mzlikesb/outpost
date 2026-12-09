@@ -18,16 +18,15 @@ function plan(overrides: Partial<LabelInput>) {
 }
 
 describe('labelPlan: nothing broken (005 rule)', () => {
-  it('tags only the selected module; a healthy overview is bare (the generator no longer stands out alone)', () => {
-    expect(plan({})).toEqual({ badge: null, dots: [], tag: null, intro: [] });
-    expect(plan({ selected: 'habitat' })).toEqual({ badge: null, dots: [], tag: 'habitat', intro: [] });
-    expect(plan({ selected: 'generator' })).toEqual({ badge: null, dots: [], tag: 'generator', intro: [] });
+  it('a healthy base is bare, with or without a selection: the selected module is named by its panel (#192)', () => {
+    expect(plan({})).toEqual({ badge: null, dots: [], intro: [] });
+    expect(plan({ selected: 'habitat' })).toEqual({ badge: null, dots: [], intro: [] });
+    expect(plan({ selected: 'generator' })).toEqual({ badge: null, dots: [], intro: [] });
   });
 
   it('intro: the first seconds list all five modules as faint names, none for the selected one', () => {
-    expect(plan({ intro: true })).toEqual({ badge: null, dots: [], tag: null, intro: [...MODULE_IDS] });
+    expect(plan({ intro: true })).toEqual({ badge: null, dots: [], intro: [...MODULE_IDS] });
     const p = plan({ intro: true, selected: 'comms' });
-    expect(p.tag).toBe('comms');
     expect(p.intro).toEqual(MODULE_IDS.filter((id) => id !== 'comms'));
     expect(p.intro).toHaveLength(4);
   });
@@ -44,7 +43,7 @@ describe('labelPlan: nothing broken (005 rule)', () => {
 
 describe('labelPlan: loading (playtest #47)', () => {
   it('shows no label until the scene and the base are in, so no tag sits on the loading badge', () => {
-    const none = { badge: null, dots: [], tag: null, intro: [] };
+    const none = { badge: null, dots: [], intro: [] };
     expect(plan({ ready: false })).toEqual(none);
     expect(plan({ ready: false, selected: 'habitat' })).toEqual(none);
     expect(plan({ ready: false, faults: [f('oxygen', 1)] })).toEqual(none);
@@ -57,8 +56,8 @@ describe('labelPlan: one or more faults', () => {
   const gen = f('generator', 10_000);
 
   it('one fault: its badge, no dots, no tag', () => {
-    expect(plan({ faults: [oxy] })).toEqual({ badge: 'oxygen', dots: [], tag: null, intro: [] });
-    expect(plan({ faults: [oxy], selected: 'habitat' })).toEqual({ badge: 'oxygen', dots: [], tag: null, intro: [] });
+    expect(plan({ faults: [oxy] })).toEqual({ badge: 'oxygen', dots: [], intro: [] });
+    expect(plan({ faults: [oxy], selected: 'habitat' })).toEqual({ badge: 'oxygen', dots: [], intro: [] });
   });
 
   it('several: one big badge, the rest are dots in fault order', () => {
@@ -67,19 +66,18 @@ describe('labelPlan: one or more faults', () => {
     expect(p.dots).toEqual(['comms']);
   });
 
-  it('a selected broken module shows only its name tag: the panel says what is wrong (008 A.5)', () => {
-    expect(plan({ faults: [oxy], selected: 'oxygen' })).toEqual({ badge: null, dots: [], tag: 'oxygen', intro: [] });
+  it('a selected broken module shows no world label: its panel names it and says what is wrong (#192)', () => {
+    expect(plan({ faults: [oxy], selected: 'oxygen' })).toEqual({ badge: null, dots: [], intro: [] });
     // The others stay as they were with that module selected: small dots.
     expect(plan({ faults: [oxy, gen, comms], selected: 'comms' })).toEqual({
       badge: null,
       dots: ['oxygen', 'generator'],
-      tag: 'comms',
       intro: [],
     });
   });
 
   it('an unselected broken module keeps its badge while another module is selected', () => {
-    expect(plan({ faults: [oxy], selected: 'habitat' })).toEqual({ badge: 'oxygen', dots: [], tag: null, intro: [] });
+    expect(plan({ faults: [oxy], selected: 'habitat' })).toEqual({ badge: 'oxygen', dots: [], intro: [] });
     expect(plan({ faults: [oxy, gen], selected: 'habitat' }).badge).toBe('generator');
   });
 
@@ -95,12 +93,11 @@ describe('labelPlan: one or more faults', () => {
     expect(plan({ faults: [oxy, comms], selected: 'oxygen', holding: ['comms'] }).badge).toBe('comms');
   });
 
-  it('two being repaired: MODULE_IDS order; a selected one keeps its name tag instead', () => {
+  it('two being repaired: MODULE_IDS order; a selected one shows no label', () => {
     expect(plan({ faults: [comms, oxy], holding: ['comms', 'oxygen'] }).badge).toBe('oxygen');
     expect(plan({ faults: [comms, oxy], holding: ['comms', 'oxygen'], selected: 'oxygen' })).toEqual({
       badge: 'comms',
       dots: [],
-      tag: 'oxygen',
       intro: [],
     });
   });
@@ -109,16 +106,14 @@ describe('labelPlan: one or more faults', () => {
     const p = plan({ faults: [oxy, comms, gen], blackout: true, holding: ['oxygen'], selected: 'comms' });
     expect(p.badge).toBe('generator');
     expect(p.dots).toEqual(['oxygen']);
-    expect(p.tag).toBe('comms');
     expect(plan({ faults: [oxy, gen], blackout: true, selected: 'generator' })).toEqual({
       badge: null,
       dots: ['oxygen'],
-      tag: 'generator',
       intro: [],
     });
   });
 
-  it('one label per broken module: the selected one a tag, every other the badge or a dot', () => {
+  it('one label per broken module except the selected one (its panel is open): every other the badge or a dot', () => {
     const faultSets = [[oxy], [oxy, comms], [oxy, comms, gen], [gen, f('habitat', 1)]];
     for (const faults of faultSets) {
       for (const selected of [null, ...MODULE_IDS]) {
@@ -131,10 +126,8 @@ describe('labelPlan: one or more faults', () => {
               holding: holding.filter((m) => faults.some((x) => x.moduleId === m)),
             });
             const broken = faults.map((x) => x.moduleId);
-            const selectedBroken = selected !== null && broken.includes(selected);
-            expect(p.tag).toBe(selectedBroken ? selected : null);
-            const labelled = [p.badge, ...p.dots, p.tag].filter((id) => id !== null);
-            expect(labelled.sort()).toEqual([...broken].sort());
+            const labelled = [p.badge, ...p.dots].filter((id) => id !== null);
+            expect(labelled.sort()).toEqual(broken.filter((id) => id !== selected).sort());
           }
         }
       }

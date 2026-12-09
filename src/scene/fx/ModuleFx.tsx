@@ -64,16 +64,7 @@ export function ModuleFx({ id, handle }: ModuleFxProps) {
 
   const height = handle?.height ?? 1;
   const radius = handle?.radius ?? 0.6;
-  const label =
-    plan.badge === id
-      ? 'badge'
-      : plan.dots.includes(id)
-        ? 'dot'
-        : plan.tag === id
-          ? 'tag'
-          : plan.intro.includes(id)
-            ? 'intro'
-            : null;
+  const label = plan.badge === id ? 'badge' : plan.dots.includes(id) ? 'dot' : plan.intro.includes(id) ? 'intro' : null;
   // The model's parent is the module group, the only scaled ancestor (`scene/Module.tsx`).
   const unit = 1 / (handle?.model.parent?.scale.x || LAYOUT[id].scale);
   // Labels do not wait for the model: they mount from the layout's known bounds as soon as the base
@@ -87,8 +78,6 @@ export function ModuleFx({ id, handle }: ModuleFxProps) {
         <FaultBadge id={id} fault={fault} height={labelHeight} unit={unit} othersHolding={othersHolding} />
       ) : label === 'dot' ? (
         <FaultDot id={id} height={labelHeight} unit={unit} />
-      ) : label === 'tag' ? (
-        <NameTag id={id} height={labelHeight} unit={unit} broken={faulted} />
       ) : label === 'intro' ? (
         <NameTag id={id} height={labelHeight} unit={unit} faint />
       ) : null}
