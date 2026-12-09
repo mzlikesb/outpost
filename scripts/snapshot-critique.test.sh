@@ -11,7 +11,7 @@ check() {
 }
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$tmp/bin" "$tmp/log"
-cp "$root/scripts/snapshot-critique.sh" "$repo/scripts/"
+cp "$root/scripts/snapshot-critique.sh" "$root/scripts/preview-wait.sh" "$repo/scripts/"
 cat >"$repo/scripts/neon-art-critique.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "$@" >"$FAKE_LOG/critique"

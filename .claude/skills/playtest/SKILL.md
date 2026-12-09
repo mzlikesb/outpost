@@ -17,7 +17,7 @@ description: 기획 에이전트가 PR을 stage:playtest로 넘길 때 쓰는 �
 scripts/playtest.sh https://pr-N-outpost.<계정>.workers.dev
 ```
 
-- 그 PR의 Preview 코멘트(`Preview 배포` 봇 코멘트)에 적힌 `대상 커밋`을 `--sha <SHA>`로 넘긴다(`scripts/playtest.sh --sha <SHA> <URL>`). 결과 폴더의 `run.json`(대상 URL, 시작 시각, sha)에 남아 4단계 neon 아트 크리틱이 테스트한 커밋으로 쓴다
+- 검증할 커밋을 `--sha <SHA>`로 넘긴다(`scripts/playtest.sh --sha <SHA> <URL>`, 생략하면 PR head). 실행기는 시작 전에 Preview 코멘트(`Preview 배포` 봇 코멘트)의 `대상 커밋`과 앞 7자를 대조하고, 다르면 20초 간격으로 최대 10분 기다리다 페르소나를 띄우지 않고 실패한다(`scripts/preview-wait.sh`, `snapshot-critique.sh`와 같은 규칙). sha는 결과 폴더의 `run.json`(대상 URL, 시작 시각, sha)에 남아 4단계 neon 아트 크리틱이 테스트한 커밋으로 쓴다
 - 기본은 3명 동시다. 한도·부하로 실패하면 `--serial`로 다시 돌린다
 - 페르소나만 고르려면 URL 뒤에 이름을 준다(`phone-casual`, `pc-dev`, `first-visitor`)
 - 마지막 줄이 결과 폴더(`~/.local/share/outpost-playtests/pr-N-<시각>/`)다. 안에 페르소나별 `report.md`(머리에 상태·실행 모드·기기·시간·토큰)와 스크린샷이 있다. 저장소에 커밋하지 않는다. 실행기는 홈을 `~`로 줄여 찍는다
