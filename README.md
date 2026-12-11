@@ -4,9 +4,9 @@
 
 **→ https://outpost.dongyopark.workers.dev**
 
-![기지 전경. 고장 난 온실과 통신탑에 붉은 링이 돌고 있다](docs/images/pc.jpg)
+![정전 중인 기지. 고장 난 세 모듈에 붉은 링이 돌고 비상등만 남았다](docs/images/pc.jpg)
 
-<img src="docs/images/phone.jpg" alt="폰 화면. 바닥에 떨어진 부품과 고장 알림" width="320">
+<img src="docs/images/phone.jpg" alt="같은 정전 상황을 폰 세로 화면에서 본 모습" width="320">
 
 ## 무엇을 하는가
 
