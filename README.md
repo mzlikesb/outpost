@@ -4,7 +4,9 @@
 
 **→ https://outpost.dongyopark.workers.dev**
 
-<!-- 스크린샷: PC 1장, 폰 1장 -->
+![기지 전경. 고장 난 온실과 통신탑에 붉은 링이 돌고 있다](docs/images/pc.jpg)
+
+<img src="docs/images/phone.jpg" alt="폰 화면. 바닥에 떨어진 부품과 고장 알림" width="320">
 
 ## 무엇을 하는가
 
